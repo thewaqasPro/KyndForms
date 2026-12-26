@@ -36,6 +36,10 @@ export class UserService {
     })
   }
 
+  async findSystemAdmins(): Promise<UserModel[]> {
+    return this.userModel.find({ isSystemAdmin: true, isBlocked: { $ne: true } })
+  }
+
   async findAllDeletionScheduled(): Promise<UserModel[]> {
     return this.userModel.find({
       isDeletionScheduled: true,

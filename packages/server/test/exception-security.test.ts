@@ -21,7 +21,10 @@ function createHttpHost() {
   }
   const host = {
     getType: () => 'http',
-    switchToHttp: () => ({ getResponse: () => response })
+    switchToHttp: () => ({
+      getRequest: () => ({ method: 'GET', originalUrl: '/f/1?token=secret' }),
+      getResponse: () => response
+    })
   }
 
   return { host, getBody: () => body, getStatus: () => status }
@@ -29,7 +32,7 @@ function createHttpHost() {
 
 function createFilter() {
   const filter = new AllExceptionsFilter()
-  ;(filter as any).logger = { error: () => undefined }
+  ;(filter as any).logger = { error: () => undefined, warn: () => undefined }
   return filter
 }
 
@@ -59,6 +62,7 @@ function testHttpErrorsAlwaysReceiveAResponse() {
 
 function testGraphqlFilterMasksUnexpectedErrors() {
   const host = {
+    getArgByIndex: () => ({ fieldName: 'forms' }),
     getType: () => 'graphql'
   } as any
   const result = createFilter().catch(new Error('private internal detail'), host)

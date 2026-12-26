@@ -17,15 +17,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
   catch(exception: Error, host: ArgumentsHost): any {
     const status = exception instanceof HttpException ? exception.getStatus() : 500
 
-    if (status === 404) {
-      try {
-        const req = host.switchToHttp().getRequest()
-        this.logger.warn(`NotFound (404): ${req?.method || 'GET'} ${req?.url || ''}`)
-      } catch {
-        this.logger.warn(`NotFound (404): ${exception.message}`)
-      }
+    if (status < 500) {
+      // Mistakes made by visitors, not faults of the server: one line, without a stack trace.
+      this.logger.warn(`${status} ${this.describeRequest(host)}: ${exception.message}`)
     } else {
-      this.logger.error(exception, (exception as any).stack)
+      this.logger.error(
+        `${status} ${this.describeRequest(host)}: ${exception?.message}`,
+        exception?.stack
+      )
     }
 
     const httpException =
@@ -55,5 +54,16 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (!res.headersSent) {
       res.status(httpException.getStatus()).json(httpException.getResponse())
     }
+  }
+
+  private describeRequest(host: ArgumentsHost): string {
+    if (host.getType<GqlContextType>() === 'graphql') {
+      const info = host.getArgByIndex(3)
+      return `GraphQL ${info?.fieldName || 'operation'}`
+    }
+
+    const req = host.switchToHttp().getRequest()
+    // Without the query string, which can hold tokens.
+    return `${req?.method || 'GET'} ${String(req?.originalUrl || req?.url || '').split('?')[0]}`
   }
 }

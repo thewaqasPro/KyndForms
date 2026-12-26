@@ -13,4 +13,5 @@
 | project_deletion_alert          | Notify users that their project has been deleted          |
 | project_deletion_request        | Verification code for project deletion                    |
 | submission_notification         | Notify workspace members when a new form submission arrives |
+| system_health_alert             | Tell system admins about queue or delivery problems        |
 | welcome                         | Welcome email for new KyndForm users                      |

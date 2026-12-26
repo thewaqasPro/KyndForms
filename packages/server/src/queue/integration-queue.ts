@@ -11,7 +11,12 @@ import {
   RedisService,
   SubmissionService
 } from '@service'
-import { IntegrationRunResult, decryptConfig, resolveIntegrationConfig } from '@utils'
+import {
+  IntegrationRunResult,
+  decryptConfig,
+  resolveIntegrationConfig,
+  runWithLogContext
+} from '@utils'
 
 import { BaseQueue } from './base.queue'
 
@@ -20,6 +25,8 @@ export interface IntegrationQueueJob {
   integrationId: string
   formId: string
   submissionId: string
+  /** Missing on jobs queued by older versions. */
+  logId?: string
 }
 
 function toLogText(value: unknown): string | undefined {
@@ -42,8 +49,17 @@ export class IntegrationQueue extends BaseQueue {
 
   @Process()
   async process(job: Job<IntegrationQueueJob>) {
-    const { appId, integrationId, formId, submissionId } = job.data
+    const { submissionId, formId, appId } = job.data
+
+    return runWithLogContext({ submissionId, formId, appId, jobId: job.id }, () =>
+      this.deliver(job)
+    )
+  }
+
+  private async deliver(job: Job<IntegrationQueueJob>) {
+    const { appId, integrationId, formId, submissionId, logId } = job.data
     const app = this.appService.findById(appId)
+    let isHandled = false
 
     if (app) {
       const [integration, submission, form] = await Promise.all([
@@ -53,6 +69,7 @@ export class IntegrationQueue extends BaseQueue {
       ])
 
       if (integration && submission && form) {
+        isHandled = true
         const loadConfig = async (formConfig: any) => {
           const workspaceIntegration = form.teamId
             ? await this.integrationService.findWorkspaceIntegration(form.teamId, appId)
@@ -69,6 +86,7 @@ export class IntegrationQueue extends BaseQueue {
 
         const record = (attempt: Partial<RecordAttemptOptions>) =>
           this.deliveryService.recordAttempt({
+            logId,
             formId,
             integrationId,
             appId,
@@ -134,6 +152,10 @@ export class IntegrationQueue extends BaseQueue {
             errorMessage: err?.message || 'Outbound delivery failed'
           })
 
+          this.logger.warn(
+            `Delivery attempt ${job.attemptsMade + 1} failed after ${Date.now() - startTime}ms`
+          )
+
           // Rethrow to trigger Bull queue retry mechanism if attempts remain
           throw err
         }
@@ -155,12 +177,26 @@ export class IntegrationQueue extends BaseQueue {
               responseBody: toLogText(result.responseBody)
             })
           }
+
+          this.logger.info(
+            result && !result.skipped
+              ? `Delivered in ${Date.now() - startTime}ms, status ${result.responseStatus ?? 'n/a'}`
+              : 'Delivery skipped'
+          )
         } catch (err: any) {
           this.logger.error(
             `Failed to record ${appId} delivery for submission ${submissionId}: ${err?.message}`
           )
         }
       }
+    }
+
+    if (!isHandled && logId) {
+      await this.deliveryService.close(
+        logId,
+        IntegrationDeliveryStatusEnum.SKIPPED,
+        'The form, submission or integration no longer exists'
+      )
     }
   }
 }

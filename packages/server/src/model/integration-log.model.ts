@@ -2,6 +2,10 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose'
 import { Document } from 'mongoose'
 
 export enum IntegrationDeliveryStatusEnum {
+  /** Waiting for its first attempt, or for a replay. */
+  QUEUED = 'queued',
+  /** The last attempt failed and another one is scheduled. */
+  RETRYING = 'retrying',
   SUCCESS = 'success',
   FAILED = 'failed',
   SKIPPED = 'skipped',
@@ -9,6 +13,15 @@ export enum IntegrationDeliveryStatusEnum {
   PAUSED = 'paused'
 }
 
+export interface IntegrationDeliveryAttempt {
+  at: Date
+  status: IntegrationDeliveryStatusEnum
+  responseStatus?: number
+  executionDurationMs?: number
+  errorMessage?: string
+}
+
+/** One submission sent to one integration, including all of its attempts and replays. */
 @Schema({
   timestamps: true
 })
@@ -49,6 +62,9 @@ export class IntegrationDeliveryLogModel extends Document {
   @Prop({ type: Number, default: 1 })
   attempts: number
 
+  @Prop({ type: [Object], default: [] })
+  history?: IntegrationDeliveryAttempt[]
+
   @Prop({
     type: String,
     enum: Object.values(IntegrationDeliveryStatusEnum),
@@ -62,6 +78,8 @@ export class IntegrationDeliveryLogModel extends Document {
 
   @Prop({ default: Date.now, expires: 30 * 24 * 60 * 60 }) // Auto-expire after 30 days
   createdAt: Date
+
+  updatedAt?: Date
 }
 
 export const IntegrationDeliveryLogSchema = SchemaFactory.createForClass(
@@ -70,3 +88,5 @@ export const IntegrationDeliveryLogSchema = SchemaFactory.createForClass(
 
 IntegrationDeliveryLogSchema.index({ formId: 1, integrationId: 1, createdAt: -1 })
 IntegrationDeliveryLogSchema.index({ formId: 1, status: 1, createdAt: -1 })
+// Finds deliveries that got stuck
+IntegrationDeliveryLogSchema.index({ status: 1, updatedAt: 1 })

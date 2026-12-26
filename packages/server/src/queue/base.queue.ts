@@ -1,7 +1,7 @@
 import { OnQueueActive, OnQueueCompleted, OnQueueFailed } from '@nestjs/bull'
 import { Job } from 'bull'
 
-import { Logger } from '@utils'
+import { Logger, maskPersonalData, runWithLogContext } from '@utils'
 
 export interface IntegrationQueueJob {
   formId: string
@@ -18,20 +18,26 @@ export class BaseQueue {
 
   @OnQueueActive()
   onActive(job: Job) {
-    this.logger.info(`${job.queue.name}#${job.id} started`)
+    this.logger.debug(`${job.queue.name}#${job.id} started`)
   }
 
   @OnQueueCompleted()
   onCompleted(job: Job) {
-    this.logger.info(`${job.queue.name}#${job.id} completed`)
+    this.logger.debug(`${job.queue.name}#${job.id} completed`)
   }
 
   @OnQueueFailed()
   async onFailed(job: Job) {
-    const reason = job.failedReason ? `, reason: ${job.failedReason}` : ''
-    this.logger.info(
-      `${job.queue.name}#${job.id} failed, attempts ${job.attemptsMade} of ${job.opts.attempts} times${reason}`
-    )
+    const reason = job.failedReason ? `, reason: ${maskPersonalData(job.failedReason)}` : ''
+    const message = `${job.queue.name}#${job.id} failed, attempts ${job.attemptsMade} of ${job.opts.attempts} times${reason}`
+
+    runWithLogContext({ submissionId: job.data?.submissionId }, () => {
+      if (job.attemptsMade >= (job.opts.attempts || 1)) {
+        this.logger.error(message)
+      } else {
+        this.logger.warn(message)
+      }
+    })
 
     if (job.attemptsMade >= job.opts.attempts) {
       await job.discard()

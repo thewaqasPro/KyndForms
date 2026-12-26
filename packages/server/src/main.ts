@@ -18,15 +18,18 @@ import {
   VIEW_DIR
 } from '@environments'
 import { helper, ms } from '@kyndform/utils'
-import { Logger, hbs } from '@utils'
+import { Logger, createAppLogger, hbs, requestIdMiddleware } from '@utils'
 
 import { AppModule } from './app.module'
 import { AllExceptionsFilter } from './common/filter'
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
-    bodyParser: false
+    bodyParser: false,
+    logger: createAppLogger()
   })
+
+  app.use(requestIdMiddleware)
 
   // Apollo Server 4 expects req.body to be populated before the GraphQL middleware runs.
   app.use('/graphql', bodyParser.json({ limit: '1mb' }))

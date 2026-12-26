@@ -34,11 +34,66 @@ export interface DeliveryLogItem {
   errorMessage?: string
   attempts: number
   status: string
+  history?: Array<{
+    at: string
+    status: string
+    responseStatus?: number
+    executionDurationMs?: number
+    errorMessage?: string
+  }>
   isAlertSent: boolean
   createdAt: string
 }
 
 const PAGE_SIZE = 50
+
+type Filter = 'all' | 'success' | 'failed' | 'pending' | 'paused' | 'skipped'
+
+const FILTERS: Array<{
+  value: Filter
+  label: string
+  dot?: string
+  statuses: string[]
+  hideEmpty?: boolean
+}> = [
+  { value: 'all', label: 'All', statuses: [] },
+  { value: 'success', label: 'Success', dot: 'bg-emerald-500', statuses: ['success'] },
+  { value: 'failed', label: 'Failed', dot: 'bg-rose-500', statuses: ['failed'] },
+  {
+    value: 'pending',
+    label: 'In progress',
+    dot: 'bg-sky-500',
+    statuses: ['queued', 'retrying'],
+    hideEmpty: true
+  },
+  {
+    value: 'paused',
+    label: 'Paused',
+    dot: 'bg-amber-500',
+    statuses: ['paused'],
+    hideEmpty: true
+  },
+  {
+    value: 'skipped',
+    label: 'Skipped',
+    dot: 'bg-slate-400',
+    statuses: ['skipped'],
+    hideEmpty: true
+  }
+]
+
+const STATUS_BADGES: Record<string, { label: string; color: string }> = {
+  success: { label: 'Delivered', color: 'green' },
+  skipped: { label: 'Skipped', color: 'zinc' },
+  paused: { label: 'Paused', color: 'amber' },
+  queued: { label: 'Queued', color: 'sky' },
+  retrying: { label: 'Retrying', color: 'sky' },
+  failed: { label: 'Failed', color: 'red' }
+}
+
+function isPending(status: string) {
+  return status === 'queued' || status === 'retrying'
+}
 
 function tryFormatJson(val?: string): string {
   if (!val) return ''
@@ -67,12 +122,16 @@ export default function FormLogs() {
   const [total, setTotal] = useState(0)
   const [selectedLog, setSelectedLog] = useState<DeliveryLogItem | null>(null)
   const [activeTab, setActiveTab] = useState<'request' | 'response' | 'details'>('request')
-  const [filter, setFilter] = useState<'all' | 'success' | 'failed' | 'paused' | 'skipped'>('all')
+  const [filter, setFilter] = useState<Filter>('all')
+  const [counts, setCounts] = useState<Record<string, number>>({})
+  const [replayingAll, setReplayingAll] = useState(false)
+  const requestId = useRef(0)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   async function fetchLogs(append = false) {
     const id = targetFormId
     if (!id) return
+    const currentRequest = ++requestId.current
     if (append) {
       setLoadingMore(true)
     } else {
@@ -81,27 +140,48 @@ export default function FormLogs() {
 
     try {
       const skip = append ? logs.length : 0
-      const res = await IntegrationService.getLogs(id, undefined, PAGE_SIZE, skip, appIdFilter)
-      if (res?.logs) {
+      const res = await IntegrationService.getLogs(
+        id,
+        undefined,
+        PAGE_SIZE,
+        skip,
+        appIdFilter,
+        FILTERS.find(f => f.value === filter)?.statuses
+      )
+      // The filter may have changed while this request was running.
+      if (res?.logs && currentRequest === requestId.current) {
         setLogs(prev =>
           append ? [...prev, ...(res.logs as DeliveryLogItem[])] : (res.logs as DeliveryLogItem[])
         )
         setTotal(res.total)
+        setCounts(res.counts || {})
+        setSelectedLog(
+          prev => (prev && (res.logs as DeliveryLogItem[]).find(l => l.id === prev.id)) || prev
+        )
       }
     } catch (err) {
       console.error('Failed to fetch delivery logs:', err)
     } finally {
-      setLoading(false)
-      setLoadingMore(false)
+      if (currentRequest === requestId.current) {
+        setLoading(false)
+        setLoadingMore(false)
+      }
     }
   }
 
+  // The delayed refresh after a replay must use the filter of that moment.
+  const latestFetchLogs = useRef(fetchLogs)
+  latestFetchLogs.current = fetchLogs
+
   useEffect(() => {
-    fetchLogs(false)
     setSelectedLog(null)
     setFilter('all')
     setActiveTab('request')
   }, [targetFormId, appIdFilter])
+
+  useEffect(() => {
+    fetchLogs(false)
+  }, [targetFormId, appIdFilter, filter])
 
   useEffect(() => {
     return () => {
@@ -122,19 +202,42 @@ export default function FormLogs() {
           title: 'Retry Queued',
           message: `Re-queued ${log.appId} delivery for submission ${log.submissionId}.`
         })
-        await fetchLogs(false)
-        if (retryRefreshTimer.current) {
-          clearTimeout(retryRefreshTimer.current)
-        }
-        retryRefreshTimer.current = setTimeout(() => {
-          fetchLogs(false)
-        }, 1500)
+        await refreshAfterReplay()
       }
-    } catch (err) {
-      console.error('Failed to retry integration delivery:', err)
+    } catch (err: any) {
+      toast({ title: 'Replay failed', message: err.message })
     } finally {
       setRetryingId(null)
     }
+  }
+
+  async function handleReplayAll() {
+    if (!targetFormId || replayingAll) return
+    setReplayingAll(true)
+    try {
+      const count = await IntegrationService.retryFailedDeliveries(targetFormId, appIdFilter)
+      toast({
+        title: count ? 'Replay queued' : 'Nothing to replay',
+        message: count
+          ? `${count} submission(s) are being sent again. Submissions that were already delivered are left out.`
+          : 'Every submission was already delivered or belongs to a disabled integration.'
+      })
+      await refreshAfterReplay()
+    } catch (err: any) {
+      toast({ title: 'Replay failed', message: err.message })
+    } finally {
+      setReplayingAll(false)
+    }
+  }
+
+  async function refreshAfterReplay() {
+    await latestFetchLogs.current(false)
+    if (retryRefreshTimer.current) {
+      clearTimeout(retryRefreshTimer.current)
+    }
+    retryRefreshTimer.current = setTimeout(() => {
+      latestFetchLogs.current(false)
+    }, 1500)
   }
 
   function clearAppFilter() {
@@ -152,10 +255,14 @@ export default function FormLogs() {
     }, 2000)
   }
 
-  const successCount = useMemo(() => logs.filter(l => l.status === 'success').length, [logs])
-  const skippedCount = useMemo(() => logs.filter(l => l.status === 'skipped').length, [logs])
-  const pausedCount = useMemo(() => logs.filter(l => l.status === 'paused').length, [logs])
-  const failedCount = useMemo(() => logs.filter(l => l.status === 'failed').length, [logs])
+  const allCount = Object.values(counts).reduce((sum, count) => sum + count, 0)
+  const undeliveredCount = (counts.failed || 0) + (counts.paused || 0)
+
+  function getFilterCount(statuses: string[]) {
+    return statuses.length
+      ? statuses.reduce((sum, status) => sum + (counts[status] || 0), 0)
+      : allCount
+  }
 
   const resolvedSubmissions = useMemo(() => {
     const map = new Map<string, { resolvedAt: string; attempt: number }>()
@@ -169,10 +276,6 @@ export default function FormLogs() {
     }
     return map
   }, [logs])
-
-  const filteredLogs = useMemo(() => {
-    return filter === 'all' ? logs : logs.filter(l => l.status === filter)
-  }, [logs, filter])
 
   return (
     <div className="mt-8 space-y-6 px-6">
@@ -195,6 +298,17 @@ export default function FormLogs() {
               <IconX className="h-3.5 w-3.5" />
             </Button.Ghost>
           )}
+          {undeliveredCount > 0 && (
+            <Button.Ghost
+              size="sm"
+              loading={replayingAll}
+              onClick={handleReplayAll}
+              className="flex items-center gap-1.5"
+            >
+              <IconRotateClockwise2 className="h-4 w-4" />
+              Replay all failed
+            </Button.Ghost>
+          )}
           <Button.Ghost
             size="sm"
             loading={loading}
@@ -213,7 +327,7 @@ export default function FormLogs() {
             <Loader className="text-primary h-8 w-8" />
             <p className="text-secondary mt-3 text-sm">Loading delivery logs...</p>
           </div>
-        ) : logs.length === 0 ? (
+        ) : allCount === 0 ? (
           <EmptyState
             icon={<IconClock className="text-secondary h-10 w-10" />}
             headline="No delivery logs found"
@@ -227,78 +341,28 @@ export default function FormLogs() {
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs">
               <div className="bg-accent-light text-secondary flex items-center gap-1 rounded-lg p-1">
-                <button
-                  type="button"
-                  onClick={() => setFilter('all')}
-                  className={cn(
-                    'rounded-md px-2.5 py-1 font-medium transition-colors',
-                    filter === 'all'
-                      ? 'bg-foreground text-primary shadow-sm'
-                      : 'text-secondary hover:text-primary'
-                  )}
-                >
-                  All ({logs.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFilter('success')}
-                  className={cn(
-                    'flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors',
-                    filter === 'success'
-                      ? 'bg-foreground text-primary shadow-sm'
-                      : 'text-secondary hover:text-primary'
-                  )}
-                >
-                  <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" />
-                  Success ({successCount})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFilter('failed')}
-                  className={cn(
-                    'flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors',
-                    filter === 'failed'
-                      ? 'bg-foreground text-primary shadow-sm'
-                      : 'text-secondary hover:text-primary'
-                  )}
-                >
-                  <span className="inline-block h-2 w-2 rounded-full bg-rose-500" />
-                  Failed ({failedCount})
-                </button>
-                {pausedCount > 0 && (
+                {FILTERS.filter(
+                  f => !f.hideEmpty || f.value === filter || getFilterCount(f.statuses) > 0
+                ).map(f => (
                   <button
+                    key={f.value}
                     type="button"
-                    onClick={() => setFilter('paused')}
+                    onClick={() => setFilter(f.value)}
                     className={cn(
                       'flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors',
-                      filter === 'paused'
+                      filter === f.value
                         ? 'bg-foreground text-primary shadow-sm'
                         : 'text-secondary hover:text-primary'
                     )}
                   >
-                    <span className="inline-block h-2 w-2 rounded-full bg-amber-500" />
-                    Paused ({pausedCount})
+                    {f.dot && <span className={cn('inline-block h-2 w-2 rounded-full', f.dot)} />}
+                    {f.label} ({getFilterCount(f.statuses)})
                   </button>
-                )}
-                {skippedCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setFilter('skipped')}
-                    className={cn(
-                      'flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors',
-                      filter === 'skipped'
-                        ? 'bg-foreground text-primary shadow-sm'
-                        : 'text-secondary hover:text-primary'
-                    )}
-                  >
-                    <span className="inline-block h-2 w-2 rounded-full bg-slate-400" />
-                    Skipped ({skippedCount})
-                  </button>
-                )}
+                ))}
               </div>
 
               <span className="text-secondary">
-                Showing {filteredLogs.length} of {total} total
+                Showing {logs.length} of {total} total
               </span>
             </div>
 
@@ -315,7 +379,7 @@ export default function FormLogs() {
                   </tr>
                 </thead>
                 <tbody className="divide-accent-light divide-y">
-                  {filteredLogs.map(log => {
+                  {logs.map(log => {
                     const isSuccess = log.status === 'success'
                     const isSkipped = log.status === 'skipped'
                     const isPaused = log.status === 'paused'
@@ -356,7 +420,20 @@ export default function FormLogs() {
                           </span>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3">
-                          {isSuccess ? (
+                          {isPending(log.status) ? (
+                            <Tooltip
+                              label={
+                                log.errorMessage
+                                  ? `Will be tried again. Last error: ${log.errorMessage}`
+                                  : 'Waiting to be sent'
+                              }
+                            >
+                              <span className="inline-flex cursor-help items-center gap-1.5 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700 dark:bg-sky-950/50 dark:text-sky-400">
+                                <IconClock className="h-3 w-3" />
+                                {STATUS_BADGES[log.status].label}
+                              </span>
+                            </Tooltip>
+                          ) : isSuccess ? (
                             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400">
                               <IconCheck className="h-3 w-3" />
                               Delivered {log.responseStatus ? `(${log.responseStatus})` : ''}
@@ -402,7 +479,7 @@ export default function FormLogs() {
                           {log.executionDurationMs != null ? `${log.executionDurationMs}ms` : '-'}
                         </td>
                         <td className="text-secondary whitespace-nowrap px-4 py-3 text-xs">
-                          {log.attempts ? `#${log.attempts}` : '-'}
+                          {log.attempts || '-'}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-right">
                           <div className="flex items-center justify-end gap-1.5">
@@ -416,7 +493,7 @@ export default function FormLogs() {
                             >
                               {isSelected ? 'Close' : 'Details'}
                             </Button.Ghost>
-                            {!isSuccess && !isResolvedByLaterAttempt && (
+                            {!isSuccess && !isPending(log.status) && !isResolvedByLaterAttempt && (
                               <Button.Ghost
                                 size="sm"
                                 loading={isRetrying}
@@ -463,23 +540,9 @@ export default function FormLogs() {
                     Diagnostic Payload Details
                   </h3>
                   <Badge
-                    color={
-                      selectedLog.status === 'success'
-                        ? 'green'
-                        : selectedLog.status === 'skipped'
-                          ? 'zinc'
-                          : selectedLog.status === 'paused'
-                            ? 'amber'
-                            : 'red'
-                    }
+                    color={(STATUS_BADGES[selectedLog.status] || STATUS_BADGES.failed).color as any}
                   >
-                    {selectedLog.status === 'success'
-                      ? 'Delivered'
-                      : selectedLog.status === 'skipped'
-                        ? 'Skipped'
-                        : selectedLog.status === 'paused'
-                          ? 'Paused'
-                          : 'Failed'}
+                    {(STATUS_BADGES[selectedLog.status] || STATUS_BADGES.failed).label}
                   </Badge>
                 </div>
                 <p className="text-secondary text-xs">
@@ -613,7 +676,39 @@ export default function FormLogs() {
                     </div>
                   </div>
 
-                  {selectedLog.status !== 'success' && (
+                  {!!selectedLog.history?.length && (
+                    <div className="space-y-1">
+                      <span className="text-secondary font-semibold uppercase">Attempts</span>
+                      <ol className="space-y-1.5">
+                        {[...selectedLog.history].reverse().map((attempt, index) => (
+                          <li
+                            key={`${attempt.at}-${index}`}
+                            className="bg-accent-light/50 text-primary rounded-lg p-2.5"
+                          >
+                            <div className="flex justify-between gap-2">
+                              <span className="font-medium">
+                                {STATUS_BADGES[attempt.status]?.label || attempt.status}
+                                {attempt.responseStatus ? ` (${attempt.responseStatus})` : ''}
+                              </span>
+                              <span className="text-secondary">
+                                {date(attempt.at).format('YYYY-MM-DD HH:mm:ss')}
+                                {attempt.executionDurationMs != null
+                                  ? `, ${attempt.executionDurationMs}ms`
+                                  : ''}
+                              </span>
+                            </div>
+                            {attempt.errorMessage && (
+                              <p className="text-secondary mt-1 break-words">
+                                {attempt.errorMessage}
+                              </p>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
+
+                  {selectedLog.status !== 'success' && !isPending(selectedLog.status) && (
                     <div className="pt-2">
                       <Button
                         size="sm"

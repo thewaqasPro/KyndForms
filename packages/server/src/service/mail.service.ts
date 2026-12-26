@@ -254,6 +254,16 @@ export class MailService {
     await this.addQueue('integration_broken_alert', to, options, undefined, locale)
   }
 
+  async systemHealthAlert(to: string, problems: string[], locale?: string) {
+    await this.addQueue(
+      'system_health_alert',
+      to,
+      { problems: trustedHtml(problems.map(escapeHtml).join('<br>')) },
+      undefined,
+      locale
+    )
+  }
+
   private init() {
     this.loadTemplates(DEFAULT_LOCALE, readdirSync(EMAIL_TEMPLATES_DIR, { withFileTypes: true }))
 

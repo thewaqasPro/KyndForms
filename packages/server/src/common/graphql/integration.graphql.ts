@@ -1,7 +1,7 @@
-import { IsEnum } from 'class-validator'
+import { IsEnum, IsIn, IsOptional } from 'class-validator'
 
 import { FormDetailInput } from './form.graphql'
-import { IntegrationStatusEnum } from '@model'
+import { IntegrationDeliveryStatusEnum, IntegrationStatusEnum } from '@model'
 import { Field, InputType, ObjectType } from '@nestjs/graphql'
 import { GraphQLJSONObject } from 'graphql-type-json'
 
@@ -38,6 +38,11 @@ export class GetIntegrationLogsInput extends FormDetailInput {
   @Field({ nullable: true })
   appId?: string
 
+  @Field(type => [String], { nullable: true })
+  @IsOptional()
+  @IsIn(Object.values(IntegrationDeliveryStatusEnum), { each: true })
+  statuses?: string[]
+
   @Field({ nullable: true, defaultValue: 50 })
   limit?: number
 
@@ -49,6 +54,30 @@ export class GetIntegrationLogsInput extends FormDetailInput {
 export class RetryIntegrationDeliveryInput extends FormDetailInput {
   @Field()
   logId: string
+}
+
+@InputType()
+export class RetryFailedDeliveriesInput extends FormDetailInput {
+  @Field({ nullable: true })
+  appId?: string
+}
+
+@ObjectType()
+export class IntegrationDeliveryAttemptType {
+  @Field()
+  at: Date
+
+  @Field()
+  status: string
+
+  @Field({ nullable: true })
+  responseStatus?: number
+
+  @Field({ nullable: true })
+  executionDurationMs?: number
+
+  @Field({ nullable: true })
+  errorMessage?: string
 }
 
 @ObjectType()
@@ -95,11 +124,17 @@ export class IntegrationDeliveryLogType {
   @Field()
   status: string
 
+  @Field(type => [IntegrationDeliveryAttemptType])
+  history: IntegrationDeliveryAttemptType[]
+
   @Field()
   isAlertSent: boolean
 
   @Field()
   createdAt: Date
+
+  @Field({ nullable: true })
+  updatedAt?: Date
 }
 
 @ObjectType()
@@ -109,6 +144,10 @@ export class IntegrationLogsResultType {
 
   @Field()
   total: number
+
+  /** Number of deliveries per status, ignoring the status filter. */
+  @Field(type => GraphQLJSONObject)
+  counts: Record<string, number>
 }
 
 @InputType()

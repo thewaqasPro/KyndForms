@@ -782,10 +782,18 @@ export const GET_INTEGRATION_LOGS_GQL = gql`
         errorMessage
         attempts
         status
+        history {
+          at
+          status
+          responseStatus
+          executionDurationMs
+          errorMessage
+        }
         isAlertSent
         createdAt
       }
       total
+      counts
     }
   }
 `
@@ -793,6 +801,12 @@ export const GET_INTEGRATION_LOGS_GQL = gql`
 export const RETRY_INTEGRATION_DELIVERY_GQL = gql`
   mutation retryIntegrationDelivery($input: RetryIntegrationDeliveryInput!) {
     retryIntegrationDelivery(input: $input)
+  }
+`
+
+export const RETRY_FAILED_INTEGRATION_DELIVERIES_GQL = gql`
+  mutation retryFailedIntegrationDeliveries($input: RetryFailedDeliveriesInput!) {
+    retryFailedIntegrationDeliveries(input: $input)
   }
 `
 

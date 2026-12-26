@@ -33,6 +33,12 @@
 * **View Template:** `packages/server/view/form-submitted.html` (renders a clean confirmation page for standard HTML form posts).
 * **Integration credentials:** `packages/server/src/utils/integration-secrets.ts`
   * Encrypted at rest with `FORM_ENCRYPTION_KEY` (at least 16 characters) and masked in every API response. Read them only through `decryptConfig`, write them only through `IntegrationService`, and add new credential setting names to `SECRET_SETTING_NAMES`.
+* **Delivery logs:** `packages/server/src/service/integration-delivery.service.ts`
+  * One log entry per submission and integration, created as `queued` before the job is added and updated by every attempt and replay. Emails and phone numbers are masked with `maskPersonalData`.
+* **Logging:** `packages/server/src/utils/logger/`
+  * Every line carries the request, submission and job ID (`runWithLogContext`). `LOG_FORMAT=json` writes one JSON object per line.
+* **Health alerts:** `packages/server/src/schedule/health-alert.schedule.ts`
+  * Emails workspace owners about paused integrations and system admins about queue backlogs and stuck deliveries.
 * **Permanent deletion:** `packages/server/src/service/data-cleanup.service.ts`
   * Every path that permanently deletes forms or workspaces must call `DataCleanupService` first.
 
@@ -100,7 +106,7 @@ pnpm run verify:integrity
 # 2. Type check all packages
 pnpm run type-check
 
-# 3. Run unit tests
+# 3. Run unit tests, including packages/server/test/*.test.ts (needs `pnpm build:packages`)
 pnpm run test
 
 # 4. Verify linting

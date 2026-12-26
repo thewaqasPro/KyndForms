@@ -1,5 +1,9 @@
 import { Logger as L } from '@nestjs/common'
 
+export * from './app-logger'
+export * from './log-context'
+export * from './mask-personal-data'
+
 export class Logger extends L {
   static info(message: any, ...optionalParams: any[]): void {
     L.log(message, ...optionalParams)

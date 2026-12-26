@@ -7,7 +7,10 @@ import {
   normalizeCorsOrigin
 } from '../src/config/cors'
 
-const cors = require('cors')
+// The copy that Nest uses. It is not a direct dependency of the server.
+const cors = require(
+  require.resolve('cors', { paths: [require.resolve('@nestjs/platform-express')] })
+)
 
 function runCorsMiddleware(origin: string): Promise<Record<string, string>> {
   const headers: Record<string, string> = {}

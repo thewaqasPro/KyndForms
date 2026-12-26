@@ -85,7 +85,7 @@ pnpm run verify:integrity
 # 2. Type check all packages in the workspace
 pnpm run type-check
 
-# 3. Run unit tests across utilities and answer-utils
+# 3. Run unit tests across utilities, answer-utils, webapp and server (needs `pnpm build:packages`)
 pnpm test
 
 # 4. Verify linting passes without errors

@@ -6,6 +6,7 @@ import { MailService } from './mail.service'
 import { APP_HOMEPAGE_URL } from '@environments'
 import {
   FormModel,
+  IntegrationDeliveryAttempt,
   IntegrationDeliveryLogModel,
   IntegrationDeliveryStatusEnum,
   IntegrationModel,
@@ -14,9 +15,18 @@ import {
   TeamRoleEnum,
   UserModel
 } from '@model'
-import { Logger } from '@utils'
+import { Logger, maskPersonalData } from '@utils'
+
+export interface DeliveryTarget {
+  formId: string
+  integrationId: string
+  appId: string
+  submissionId: string
+}
 
 export interface RecordAttemptOptions {
+  /** The delivery this attempt belongs to. Without it, a new log entry is created. */
+  logId?: string
   formId: string
   integrationId: string
   appId: string
@@ -36,8 +46,28 @@ export interface RecordAttemptOptions {
   integration?: IntegrationModel | null
 }
 
+export interface GetLogsOptions {
+  formId: string
+  integrationId?: string
+  appId?: string
+  statuses?: string[]
+  limit?: number
+  skip?: number
+}
+
 const ALERT_THROTTLE_HOURS = 6
 const BROKEN_AFTER_FAILED_SUBMISSIONS = 3
+const REMINDER_HOURS = 24
+const MAX_HISTORY = 20
+/** Retries are at most two minutes apart, so anything older than this is no longer moving. */
+const STUCK_AFTER_MS = 30 * 60 * 1000
+const MAX_REPLAY_ALL = 500
+const { FAILED, PAUSED, QUEUED, RETRYING, SUCCESS } = IntegrationDeliveryStatusEnum
+const IN_PROGRESS = [QUEUED, RETRYING]
+
+function toLogValue(value?: string): string | undefined {
+  return value ? maskPersonalData(String(value).slice(0, 10000)) : undefined
+}
 
 @Injectable()
 export class IntegrationDeliveryService {
@@ -55,8 +85,145 @@ export class IntegrationDeliveryService {
     private readonly mailService: MailService
   ) {}
 
+  /** Creates the log entry before a submission is handed to the queue, so that none can vanish. */
+  async createQueued(target: DeliveryTarget): Promise<string> {
+    const log = await this.logModel.create({ ...target, attempts: 0, status: QUEUED })
+    return log.id
+  }
+
+  /** Marks a finished delivery as queued again. False if it is already on its way. */
+  async requeue(logId: string): Promise<boolean> {
+    const log = await this.logModel.findOneAndUpdate(
+      {
+        _id: logId,
+        $or: [
+          { status: { $nin: IN_PROGRESS } },
+          { updatedAt: { $lt: new Date(Date.now() - STUCK_AFTER_MS) } }
+        ]
+      },
+      { $set: { status: QUEUED }, $unset: { errorMessage: 1 } }
+    )
+    return !!log
+  }
+
+  /** Ends a delivery that never reached the integration. */
+  async close(
+    logId: string,
+    status: IntegrationDeliveryStatusEnum,
+    errorMessage: string
+  ): Promise<void> {
+    await this.logModel.updateOne({ _id: logId }, { $set: { status, errorMessage } })
+  }
+
+  /**
+   * The newest log entry of every submission that was never delivered. Older versions stored one
+   * entry per attempt, so entries are grouped to keep a lead from being sent twice.
+   */
+  async findReplayable(formId: string, appId?: string): Promise<IntegrationDeliveryLogModel[]> {
+    const rows = await this.logModel.aggregate([
+      { $match: { formId, ...(appId ? { appId } : {}) } },
+      { $project: { submissionId: 1, appId: 1, status: 1, createdAt: 1 } },
+      { $sort: { createdAt: -1 } },
+      {
+        $group: {
+          _id: { submissionId: '$submissionId', appId: '$appId' },
+          logId: { $first: '$_id' },
+          createdAt: { $first: '$createdAt' },
+          status: { $first: '$status' },
+          statuses: { $addToSet: '$status' }
+        }
+      },
+      {
+        $match: {
+          status: { $in: [FAILED, PAUSED] },
+          statuses: { $nin: [SUCCESS, ...IN_PROGRESS] }
+        }
+      },
+      // Oldest leads first
+      { $sort: { createdAt: 1 } },
+      { $limit: MAX_REPLAY_ALL }
+    ])
+
+    return this.logModel.find({ _id: { $in: rows.map(row => row.logId) } }).sort({ createdAt: 1 })
+  }
+
+  async countStuck(): Promise<number> {
+    return this.logModel.countDocuments(this.stuckQuery())
+  }
+
+  /** Makes stuck deliveries replayable. Only safe while the queue holds no jobs for them. */
+  async failStuck(): Promise<void> {
+    await this.logModel.updateMany(this.stuckQuery(), {
+      $set: {
+        status: FAILED,
+        errorMessage:
+          'Interrupted, for example by a server restart. It may or may not have arrived: check the integration before replaying.'
+      }
+    })
+  }
+
+  private stuckQuery() {
+    return {
+      status: { $in: IN_PROGRESS },
+      updatedAt: { $lt: new Date(Date.now() - STUCK_AFTER_MS) }
+    }
+  }
+
+  /** Broken integrations that held back new submissions since the last email about them. */
+  async findPausedNeedingReminder(): Promise<
+    Array<{ integration: IntegrationModel; waiting: number }>
+  > {
+    const remindBefore = new Date(Date.now() - REMINDER_HOURS * 60 * 60 * 1000)
+    const integrations = await this.integrationModel.find({
+      status: IntegrationStatusEnum.BROKEN,
+      $or: [{ lastAlertSentAt: { $exists: false } }, { lastAlertSentAt: { $lt: remindBefore } }]
+    })
+    const result: Array<{ integration: IntegrationModel; waiting: number }> = []
+
+    for (const integration of integrations) {
+      const paused = { integrationId: integration.id, status: PAUSED }
+      const isNew = await this.logModel.countDocuments({
+        ...paused,
+        createdAt: { $gt: integration.lastAlertSentAt || new Date(0) }
+      })
+
+      if (isNew > 0) {
+        result.push({ integration, waiting: await this.logModel.countDocuments(paused) })
+      }
+    }
+
+    return result
+  }
+
+  async sendPausedReminder(
+    form: FormModel,
+    integration: IntegrationModel,
+    waiting: number
+  ): Promise<boolean> {
+    const lastError = integration.lastErrorMessage
+      ? ` Last error: ${integration.lastErrorMessage}`
+      : ''
+    const isSent = await this.dispatchAlert({
+      form,
+      integration,
+      appId: integration.appId,
+      endpointUrl: 'N/A',
+      errorMessage: `This integration is still paused and ${waiting} submission(s) are waiting to be sent. Fix the connection, then use "Replay all" in the delivery logs.${lastError}`
+    })
+
+    if (isSent) {
+      await this.integrationModel.updateOne(
+        { _id: integration.id },
+        { $set: { lastAlertSentAt: new Date() } }
+      )
+    }
+
+    return isSent
+  }
+
   async recordAttempt(options: RecordAttemptOptions): Promise<IntegrationDeliveryLogModel> {
     const {
+      logId,
       formId,
       integrationId,
       appId,
@@ -97,19 +264,25 @@ export class IntegrationDeliveryService {
           $inc: { consecutiveFailures: isFinalAttempt ? 1 : 0 },
           $set: {
             lastFailureAt: new Date(),
-            lastErrorMessage: errorMessage
+            lastErrorMessage: toLogValue(errorMessage)
           }
         },
         { new: true }
       )
 
       const consecutive = updated?.consecutiveFailures ?? 0
-      if (isFinalAttempt && consecutive >= BROKEN_AFTER_FAILED_SUBMISSIONS) {
+      const isBroken = consecutive >= BROKEN_AFTER_FAILED_SUBMISSIONS
+      // Rejected credentials fail for every submission, so there is no point in waiting for more.
+      const isRejected = responseStatus === 401 || responseStatus === 403
+
+      if (isFinalAttempt && isBroken) {
         await this.integrationModel.updateOne(
           { _id: integrationId, status: { $ne: IntegrationStatusEnum.DISABLED } },
           { $set: { status: IntegrationStatusEnum.BROKEN } }
         )
+      }
 
+      if (isFinalAttempt && (isBroken || isRejected)) {
         const lastAlert = updated?.lastAlertSentAt
         const now = new Date()
         const shouldAlert =
@@ -122,7 +295,7 @@ export class IntegrationDeliveryService {
             integration: updated || integration,
             appId,
             endpointUrl: endpointUrl || 'N/A',
-            errorMessage: errorMessage || 'Unknown delivery error'
+            errorMessage: maskPersonalData(errorMessage || 'Unknown delivery error')
           })
 
           if (isAlertSent) {
@@ -135,19 +308,58 @@ export class IntegrationDeliveryService {
       }
     }
 
+    const willRetry = status === FAILED && !isFinalAttempt
+    const attempt: IntegrationDeliveryAttempt = {
+      at: new Date(),
+      status,
+      responseStatus,
+      executionDurationMs,
+      errorMessage: toLogValue(errorMessage)
+    }
+    const latest: Partial<IntegrationDeliveryLogModel> = {
+      endpointUrl,
+      requestMethod,
+      requestPayload: toLogValue(requestPayload),
+      responseStatus,
+      responseBody: toLogValue(responseBody),
+      executionDurationMs,
+      errorMessage: attempt.errorMessage
+    }
+
+    if (logId) {
+      const updated = await this.logModel.findByIdAndUpdate(
+        logId,
+        {
+          $set: {
+            ...Object.fromEntries(
+              Object.entries(latest).filter(([, value]) => value !== undefined)
+            ),
+            status: willRetry ? RETRYING : status,
+            ...(isAlertSent ? { isAlertSent } : {})
+          },
+          // Values of an earlier attempt must not look like the result of this one.
+          $unset: Object.fromEntries(
+            Object.entries(latest)
+              .filter(([, value]) => value === undefined)
+              .map(([key]) => [key, 1])
+          ),
+          $inc: { attempts: 1 },
+          $push: { history: { $each: [attempt], $slice: -MAX_HISTORY } }
+        },
+        { new: true }
+      )
+
+      if (updated) return updated
+    }
+
     return this.logModel.create({
       formId,
       integrationId,
       appId,
       submissionId,
-      endpointUrl,
-      requestMethod,
-      requestPayload: requestPayload ? String(requestPayload).slice(0, 10000) : undefined,
-      responseStatus,
-      responseBody: responseBody ? String(responseBody).slice(0, 10000) : undefined,
-      executionDurationMs,
-      errorMessage,
+      ...latest,
       attempts,
+      history: attempts > 0 ? [attempt] : [],
       status,
       isAlertSent
     })
@@ -207,26 +419,35 @@ export class IntegrationDeliveryService {
     }
   }
 
-  async getLogs(formId: string, integrationId?: string, limit = 50, skip = 0, appId?: string) {
+  async getLogs({ formId, integrationId, appId, statuses, limit = 50, skip = 0 }: GetLogsOptions) {
     const query: Record<string, any> = { formId }
-    if (integrationId && typeof integrationId === 'string' && integrationId.trim() !== '') {
+
+    if (integrationId?.trim()) {
       query.integrationId = integrationId.trim()
     }
-    if (appId && typeof appId === 'string' && appId.trim() !== '') {
+    if (appId?.trim()) {
       query.appId = appId.trim()
     }
 
-    const [logs, total] = await Promise.all([
+    const filtered = statuses?.length ? { ...query, status: { $in: statuses.map(String) } } : query
+    const [logs, total, groups] = await Promise.all([
       this.logModel
-        .find(query)
+        .find(filtered)
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(Math.min(limit, 100))
         .lean(),
-      this.logModel.countDocuments(query)
+      this.logModel.countDocuments(filtered),
+      this.logModel.aggregate([
+        { $match: query },
+        { $group: { _id: '$status', count: { $sum: 1 } } }
+      ])
     ])
+    const counts: Record<string, number> = Object.fromEntries(
+      groups.map(group => [group._id, group.count])
+    )
 
-    return { logs, total }
+    return { logs, total, counts }
   }
 
   async getLogById(id: string): Promise<IntegrationDeliveryLogModel | null> {

@@ -1,6 +1,6 @@
 import { SubmissionCategoryEnum } from '@kyndform/shared-types-enums'
 import { InjectQueue } from '@nestjs/bull'
-import { Injectable, OnApplicationBootstrap } from '@nestjs/common'
+import { BadRequestException, Injectable, OnApplicationBootstrap } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import { Queue } from 'bull'
 import { Model } from 'mongoose'
@@ -9,6 +9,7 @@ import * as apps from 'src/apps'
 import { IntegrationDeliveryService } from './integration-delivery.service'
 import {
   FormModel,
+  IntegrationDeliveryLogModel,
   IntegrationDeliveryStatusEnum,
   IntegrationModel,
   IntegrationStatusEnum,
@@ -216,6 +217,9 @@ export class IntegrationService implements OnApplicationBootstrap {
     category: SubmissionCategoryEnum = SubmissionCategoryEnum.INBOX
   ): Promise<void> {
     const isSpam = category === SubmissionCategoryEnum.SPAM
+    this.logger.info(
+      `Submission received [submissionId=${submissionId} formId=${form.id}${isSpam ? ' spam' : ''}]`
+    )
 
     try {
       if ((form.settings as any)?.enableEmailNotification && !isSpam) {
@@ -298,53 +302,95 @@ export class IntegrationService implements OnApplicationBootstrap {
   private async enqueue(
     formId: string,
     submissionId: string,
-    integration: IntegrationModel
+    integration: IntegrationModel,
+    existingLogId?: string
   ): Promise<void> {
-    await this.integrationQueue.add(
-      {
-        appId: integration.appId,
-        formId,
-        integrationId: integration.id,
-        submissionId
-      },
-      {
-        attempts: 3,
-        backoff: {
-          type: 'exponential',
-          delay: 60_000
-        },
-        // Must outlast a slow token refresh. Bull would otherwise retry a job that is still running
-        // and deliver the submission twice.
-        timeout: 180_000,
-        removeOnComplete: true
+    const target = {
+      appId: integration.appId,
+      formId,
+      integrationId: integration.id,
+      submissionId
+    }
+    let logId = existingLogId
+
+    if (!logId) {
+      try {
+        logId = await this.deliveryService.createQueued(target)
+      } catch (err: any) {
+        // Sending the lead matters more than logging it: the queue creates the entry later.
+        this.logger.error(`Failed to log queued ${target.appId} delivery: ${err?.message}`)
       }
-    )
+    }
+
+    try {
+      await this.addJob({ ...target, logId })
+    } catch (err: any) {
+      if (logId) {
+        await this.deliveryService.close(
+          logId,
+          IntegrationDeliveryStatusEnum.FAILED,
+          'Could not be queued because the job queue was unavailable. Replay this delivery.'
+        )
+      }
+      throw err
+    }
   }
 
-  public async retryDelivery(
-    form: FormModel,
-    submissionId: string,
-    integrationId: string,
-    appId?: string
-  ): Promise<boolean> {
-    let integration = await this.integrationModel.findById(integrationId)
-    if (!integration && appId) {
-      integration = await this.integrationModel.findOne({
-        formId: form.id,
-        appId
-      })
-    }
-    if (!integration) {
+  private async addJob(data: Record<string, any>): Promise<void> {
+    await this.integrationQueue.add(data, {
+      attempts: 3,
+      backoff: {
+        type: 'exponential',
+        delay: 60_000
+      },
+      // Must outlast a slow token refresh. Bull would otherwise retry a job that is still running
+      // and deliver the submission twice.
+      timeout: 180_000,
+      removeOnComplete: true,
+      // Failures are kept in the delivery logs. Do not let them pile up in Redis as well.
+      removeOnFail: 200 as any
+    })
+  }
+
+  /** Sends one logged delivery again. False if there is nothing to send it to. */
+  public async retryDelivery(form: FormModel, log: IntegrationDeliveryLogModel): Promise<boolean> {
+    const integration =
+      (await this.integrationModel.findById(log.integrationId)) ||
+      (await this.integrationModel.findOne({ formId: form.id, appId: log.appId }))
+    const app = integration && this.findAppById(integration.appId)
+
+    if (!integration || typeof (app as any)?.run !== 'function') {
       return false
     }
 
-    const app = this.findAppById(integration.appId)
-    if (!app || typeof (app as any).run !== 'function') {
-      return false
+    if (!(await this.deliveryService.requeue(log.id))) {
+      throw new BadRequestException('This delivery is already queued')
     }
 
-    await this.enqueue(form.id, submissionId, integration)
-
+    await this.enqueue(form.id, log.submissionId, integration, log.id)
     return true
+  }
+
+  /** Sends everything that failed or was held back, without repeating delivered submissions. */
+  public async retryAllFailed(form: FormModel, appId?: string): Promise<number> {
+    const [logs, integrations] = await Promise.all([
+      this.deliveryService.findReplayable(form.id, appId),
+      this.integrationModel.find({
+        formId: form.id,
+        status: { $ne: IntegrationStatusEnum.DISABLED }
+      })
+    ])
+    const enabledAppIds = integrations.map(integration => integration.appId)
+    let count = 0
+
+    for (const log of logs.filter(row => enabledAppIds.includes(row.appId))) {
+      try {
+        if (await this.retryDelivery(form, log)) count += 1
+      } catch (err: any) {
+        this.logger.warn(`Could not replay delivery ${log.id}: ${err?.message}`)
+      }
+    }
+
+    return count
   }
 }

@@ -36,6 +36,7 @@ import {
   MONDAY_OAUTH_GQL,
   NOTION_DATABASES_GQL,
   NOTION_OAUTH_GQL,
+  RETRY_FAILED_INTEGRATION_DELIVERIES_GQL,
   RETRY_INTEGRATION_DELIVERY_GQL,
   SLACK_CHANNELS_GQL,
   SLACK_OAUTH_GQL,
@@ -626,7 +627,8 @@ export class IntegrationService {
     integrationId?: string,
     limit = 50,
     skip = 0,
-    appId?: string
+    appId?: string,
+    statuses?: string[]
   ) {
     const input: Record<string, any> = {
       formId,
@@ -638,6 +640,9 @@ export class IntegrationService {
     }
     if (appId && typeof appId === 'string' && appId.trim() !== '') {
       input.appId = appId.trim()
+    }
+    if (statuses?.length) {
+      input.statuses = statuses
     }
 
     return apollo.query<{
@@ -658,6 +663,7 @@ export class IntegrationService {
         createdAt: string
       }>
       total: number
+      counts: Record<string, number>
     }>({
       query: GET_INTEGRATION_LOGS_GQL,
       fetchPolicy: 'no-cache',
@@ -674,6 +680,19 @@ export class IntegrationService {
         input: {
           formId,
           logId
+        }
+      }
+    })
+  }
+
+  /** Returns how many deliveries were queued again. */
+  static async retryFailedDeliveries(formId: string, appId?: string) {
+    return apollo.mutate<number>({
+      mutation: RETRY_FAILED_INTEGRATION_DELIVERIES_GQL,
+      variables: {
+        input: {
+          formId,
+          appId
         }
       }
     })

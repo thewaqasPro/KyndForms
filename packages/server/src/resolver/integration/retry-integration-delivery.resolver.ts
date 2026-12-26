@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common'
 
 import { Auth, FormGuard } from '@decorator'
-import { RetryIntegrationDeliveryInput } from '@graphql'
+import { RetryFailedDeliveriesInput, RetryIntegrationDeliveryInput } from '@graphql'
 import { Args, Mutation, Resolver } from '@nestjs/graphql'
 import { FormService, IntegrationDeliveryService, IntegrationService } from '@service'
 
@@ -29,11 +29,20 @@ export class RetryIntegrationDeliveryResolver {
       throw new BadRequestException('Form not found')
     }
 
-    return this.integrationService.retryDelivery(
-      form,
-      log.submissionId,
-      log.integrationId,
-      log.appId
-    )
+    return this.integrationService.retryDelivery(form, log)
+  }
+
+  /** Returns how many deliveries were queued again. */
+  @Mutation(returns => Number)
+  @FormGuard()
+  async retryFailedIntegrationDeliveries(
+    @Args('input') input: RetryFailedDeliveriesInput
+  ): Promise<number> {
+    const form = await this.formService.findById(input.formId)
+    if (!form) {
+      throw new BadRequestException('Form not found')
+    }
+
+    return this.integrationService.retryAllFailed(form, input.appId)
   }
 }

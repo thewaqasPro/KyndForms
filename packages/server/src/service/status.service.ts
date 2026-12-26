@@ -34,6 +34,8 @@ export interface SystemStatusReport {
   }
 }
 
+const MAX_WAITING_JOBS = 100
+
 @Injectable()
 export class StatusService {
   constructor(
@@ -82,6 +84,33 @@ export class StatusService {
       },
       integrations24h
     }
+  }
+
+  /** Problems that delay or lose submissions and need somebody to look at the server. */
+  async findProblems(): Promise<string[]> {
+    const problems: string[] = []
+    const [queues, stuck] = await Promise.all([
+      this.checkQueues(),
+      this.integrationDeliveryService.countStuck()
+    ])
+
+    if (queues.status === 'down') {
+      problems.push(`The job queue is not responding: ${queues.message}`)
+    } else if (queues.details!.waitingJobs > MAX_WAITING_JOBS) {
+      problems.push(`${queues.details!.waitingJobs} background jobs are waiting to be processed`)
+    }
+
+    if (stuck > 0) {
+      problems.push(`${stuck} integration deliveries have been stuck for more than 30 minutes`)
+    }
+
+    return problems
+  }
+
+  /** True if no integration job is waiting, running or scheduled for a retry. */
+  async isIntegrationQueueEmpty(): Promise<boolean> {
+    const { waiting, active, delayed } = await this.integrationQueue.getJobCounts()
+    return waiting + active + delayed === 0
   }
 
   private async checkDatabase(): Promise<SubsystemStatus> {
@@ -147,7 +176,7 @@ export class StatusService {
         (mailCounts.waiting || 0)
 
       return {
-        status: totalFailed > 50 ? 'degraded' : 'up',
+        status: totalFailed > 50 || totalWaiting > MAX_WAITING_JOBS ? 'degraded' : 'up',
         details: {
           activeJobs: totalActive,
           waitingJobs: totalWaiting,

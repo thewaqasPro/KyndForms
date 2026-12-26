@@ -10,7 +10,9 @@ export class ScheduleService implements OnApplicationBootstrap {
     @InjectQueue('ResetInviteCodeSchedule')
     private readonly resetInviteCodeSchedule: Queue,
     @InjectQueue('DeleteUserAccountSchedule')
-    private readonly deleteUserAccountSchedule: Queue
+    private readonly deleteUserAccountSchedule: Queue,
+    @InjectQueue('HealthAlertSchedule')
+    private readonly healthAlertSchedule: Queue
   ) {}
   async onApplicationBootstrap(): Promise<any> {
     await Promise.all([
@@ -27,6 +29,11 @@ export class ScheduleService implements OnApplicationBootstrap {
       this.deleteUserAccountSchedule.add(null, {
         repeat: {
           cron: '0 0 */1 * * *'
+        }
+      }),
+      this.healthAlertSchedule.add(null, {
+        repeat: {
+          cron: '0 */15 * * * *'
         }
       })
     ])

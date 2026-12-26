@@ -13,13 +13,7 @@ export class GetIntegrationLogsResolver {
   async getIntegrationLogs(
     @Args('input') input: GetIntegrationLogsInput
   ): Promise<IntegrationLogsResultType> {
-    const result = await this.integrationDeliveryService.getLogs(
-      input.formId,
-      input.integrationId,
-      input.limit,
-      input.skip,
-      input.appId
-    )
+    const result = await this.integrationDeliveryService.getLogs(input)
 
     return {
       logs: result.logs.map((log: any) => ({
@@ -37,10 +31,13 @@ export class GetIntegrationLogsResolver {
         errorMessage: log.errorMessage,
         attempts: log.attempts,
         status: log.status,
+        history: log.history || [],
         isAlertSent: log.isAlertSent,
-        createdAt: log.createdAt
+        createdAt: log.createdAt,
+        updatedAt: log.updatedAt
       })),
-      total: result.total
+      total: result.total,
+      counts: result.counts
     }
   }
 }

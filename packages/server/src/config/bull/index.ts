@@ -25,7 +25,8 @@ export const BullOptionsFactory = (): BullModuleOptions | Promise<BullModuleOpti
     attempts: BULL_JOB_ATTEMPTS,
     timeout: ms(BULL_JOB_TIMEOUT),
     removeOnComplete: true,
-    removeOnFail: false,
+    // Keep recent failures for the status page without filling Redis
+    removeOnFail: 200 as any,
     backoff: {
       delay: BULL_JOB_BACKOFF_DELAY,
       type: BULL_JOB_BACKOFF_TYPE
