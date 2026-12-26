@@ -1,35 +1,48 @@
+import { LayoutProps } from '@heyooo-inc/react-router'
 import { createElement } from 'react'
 import { Navigate } from 'react-router-dom'
 
 import { hasInvitationCookie } from '@/utils'
 
 import { isRegistrationDisabled } from '@/consts'
-import { AuthLayout, BaseLayout, WorkspaceGuard, WorkspaceLayout } from '@/layouts'
-import AdminSettings from '@/pages/admin/Settings'
-import AdminStatus from '@/pages/admin/SystemStatus'
-import AdminUsers from '@/pages/admin/Users'
-import ForgotPassword from '@/pages/auth/ForgotPassword'
-import Login from '@/pages/auth/Login'
-import OAuth from '@/pages/auth/OAuth'
-import ResetPassword from '@/pages/auth/ResetPassword'
-import SignUp from '@/pages/auth/SignUp'
-import VerifyEmail from '@/pages/auth/VerifyEmail'
-import FormAnalytics from '@/pages/form/Analytics'
-import FormBuilder from '@/pages/form/Builder'
-import FormLogs from '@/pages/form/DeliveryLogs'
-import FormIntegrations from '@/pages/form/Integrations'
-import FormRender from '@/pages/form/Render'
-import FormSettings from '@/pages/form/Settings'
-import FormShare from '@/pages/form/Share'
-import FormSubmissions from '@/pages/form/Submissions'
-import ProjectForms from '@/pages/project/Forms'
-import ProjectMembers from '@/pages/project/Members'
-import ProjectTrash from '@/pages/project/Trash'
-import CreateWorkspace from '@/pages/workspace/Create'
-import WorkspaceDashboard from '@/pages/workspace/Dashboard'
-import WorkspaceInvitation from '@/pages/workspace/Invitation'
-import WorkspaceMembers from '@/pages/workspace/Members'
-import WorkspaceSettings from '@/pages/workspace/Settings'
+import { AuthLayout } from '@/layouts/Auth'
+
+import { page } from './page'
+
+function workspaceLayout(name: 'BaseLayout' | 'WorkspaceGuard' | 'WorkspaceLayout') {
+  return page<LayoutProps>(async () => ({
+    default: (await import('@/layouts/Workspace'))[name]
+  }))
+}
+
+const BaseLayout = workspaceLayout('BaseLayout')
+const WorkspaceGuard = workspaceLayout('WorkspaceGuard')
+const WorkspaceLayout = workspaceLayout('WorkspaceLayout')
+const AdminSettings = page(() => import('@/pages/admin/Settings'))
+const AdminStatus = page(() => import('@/pages/admin/SystemStatus'))
+const AdminUsers = page(() => import('@/pages/admin/Users'))
+const ForgotPassword = page(() => import('@/pages/auth/ForgotPassword'))
+const Login = page(() => import('@/pages/auth/Login'))
+const OAuth = page(() => import('@/pages/auth/OAuth'))
+const ResetPassword = page(() => import('@/pages/auth/ResetPassword'))
+const SignUp = page(() => import('@/pages/auth/SignUp'))
+const VerifyEmail = page(() => import('@/pages/auth/VerifyEmail'))
+const FormAnalytics = page(() => import('@/pages/form/Analytics'))
+const FormBuilder = page(() => import('@/pages/form/Builder'))
+const FormLogs = page(() => import('@/pages/form/DeliveryLogs'))
+const FormIntegrations = page(() => import('@/pages/form/Integrations'))
+const FormRender = page(() => import('@/pages/form/Render'))
+const FormSettings = page(() => import('@/pages/form/Settings'))
+const FormShare = page(() => import('@/pages/form/Share'))
+const FormSubmissions = page(() => import('@/pages/form/Submissions'))
+const ProjectForms = page(() => import('@/pages/project/Forms'))
+const ProjectMembers = page(() => import('@/pages/project/Members'))
+const ProjectTrash = page(() => import('@/pages/project/Trash'))
+const CreateWorkspace = page(() => import('@/pages/workspace/Create'))
+const WorkspaceDashboard = page(() => import('@/pages/workspace/Dashboard'))
+const WorkspaceInvitation = page(() => import('@/pages/workspace/Invitation'))
+const WorkspaceMembers = page(() => import('@/pages/workspace/Members'))
+const WorkspaceSettings = page(() => import('@/pages/workspace/Settings'))
 
 const SignUpRoute = () =>
   isRegistrationDisabled() && !hasInvitationCookie()

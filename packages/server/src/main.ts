@@ -2,6 +2,7 @@ import { ValidationPipe } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
 import { NestExpressApplication } from '@nestjs/platform-express'
 import * as bodyParser from 'body-parser'
+import * as compression from 'compression'
 import * as cookieParser from 'cookie-parser'
 import * as rateLimit from 'express-rate-limit'
 import * as helmet from 'helmet'
@@ -18,7 +19,14 @@ import {
   VIEW_DIR
 } from '@environments'
 import { helper, ms } from '@kyndform/utils'
-import { Logger, createAppLogger, hbs, requestIdMiddleware } from '@utils'
+import {
+  Logger,
+  createAppLogger,
+  getStaticCacheControl,
+  hbs,
+  requestIdMiddleware,
+  shouldCompress
+} from '@utils'
 
 import { AppModule } from './app.module'
 import { AllExceptionsFilter } from './common/filter'
@@ -29,7 +37,9 @@ async function bootstrap() {
     logger: createAppLogger()
   })
 
+  app.disable('x-powered-by')
   app.use(requestIdMiddleware)
+  app.use(compression({ filter: shouldCompress }))
 
   // Apollo Server 4 expects req.body to be populated before the GraphQL middleware runs.
   app.use('/graphql', bodyParser.json({ limit: '1mb' }))
@@ -90,10 +100,11 @@ async function bootstrap() {
   app.use(
     '/static',
     serveStatic(STATIC_DIR, {
-      maxAge: '30d',
       extensions: ['jpg', 'jpeg', 'bmp', 'webp', 'gif', 'png', 'svg', 'js', 'css'],
-      setHeaders: res => {
+      setHeaders: (res, path) => {
         const { attname } = res.req.query
+
+        res.setHeader('Cache-Control', getStaticCacheControl(path))
 
         if (helper.isValid(attname)) {
           const filename = Array.isArray(attname) ? attname[0] : attname

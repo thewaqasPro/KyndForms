@@ -125,20 +125,19 @@ export class SubmissionService {
       return []
     }
 
+    const hasField = { 'answers.id': { $in: fieldIds } }
+    const maxAnswers = limit * fieldIds.length
+
     return this.submissionModel.aggregate([
-      {
-        $unwind: '$answers'
-      },
-      {
-        $match: {
-          formId,
-          'answers.id': {
-            $in: fieldIds
-          }
-        }
-      },
+      // Every submission has at least one matching answer, so the newest answers are all within the
+      // first `maxAnswers` submissions. Without this step MongoDB unwinds every form's submissions.
+      { $match: { formId, ...hasField } },
       { $sort: { endAt: -1 } },
-      { $limit: limit * fieldIds.length },
+      { $limit: maxAnswers },
+      { $project: { answers: 1, endAt: 1 } },
+      { $unwind: '$answers' },
+      { $match: hasField },
+      { $limit: maxAnswers },
       {
         $group: {
           _id: '$answers.id',
@@ -183,17 +182,14 @@ export class SubmissionService {
   }
 
   public async countAllInTeam(teamId: string): Promise<number> {
-    const forms = await this.formService.findAllInTeam(teamId)
+    const formIds = await this.formService.findIdsInTeam(teamId)
 
-    if (isValid(forms)) {
-      return this.countAll(
-        forms.map(f => f._id),
-        {
-          createdAt: {
-            $gte: date().startOf('month').toDate()
-          }
+    if (isValid(formIds)) {
+      return this.countAll(formIds, {
+        createdAt: {
+          $gte: date().startOf('month').toDate()
         }
-      )
+      })
     }
 
     return 0
@@ -379,37 +375,18 @@ export class SubmissionService {
   }
 
   async findAllByForm(formId: string): Promise<SubmissionModel[]> {
-    let submissions = []
-    const limit = 1000
-    const submissionCount = await this.count({
-      formId
-    })
+    return this.submissionModel
+      .find({ formId, status: SubmissionStatusEnum.PUBLIC })
+      .sort({ _id: -1 })
+  }
 
-    if (submissionCount < limit) {
-      submissions = await this.findAll({
-        formId,
-        page: 1,
-        limit
-      })
-    } else {
-      const promises = []
-      const max = Math.ceil(submissionCount / limit)
-
-      for (let i = 1; i <= max; i++) {
-        promises.push(
-          this.findAll({
-            formId,
-            page: i,
-            limit
-          })
-        )
-      }
-
-      const result = await Promise.all(promises)
-      submissions = result.reduce((prev, next) => [...prev, ...next], [])
-    }
-
-    return submissions
+  /** Reads the answers of all submissions one by one, without keeping them in memory. */
+  streamAnswers(formId: string): AsyncIterable<Pick<SubmissionModel, 'answers'>> {
+    return this.submissionModel
+      .find({ formId, status: SubmissionStatusEnum.PUBLIC })
+      .select({ 'answers.id': 1, 'answers.kind': 1, 'answers.value': 1 })
+      .lean()
+      .cursor({ batchSize: 500 }) as any
   }
 
   async createAnswer(submissionId: string, answer: Answer): Promise<boolean> {

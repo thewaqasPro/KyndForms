@@ -7,7 +7,7 @@ import { useParam } from '@/utils'
 import { Async } from '@/components'
 import { WorkspaceGuard } from '@/layouts'
 import { useFormStore } from '@/store'
-import '@/styles/builder.scss'
+import '@/styles/form-pages'
 import { FormType } from '@/types'
 
 import BuilderCompose from './Compose'

@@ -56,6 +56,7 @@ export class DashboardController {
   faviconSvg() {}
 
   @Get('/embed.js')
+  @Header('Cache-Control', 'public, max-age=3600')
   @Redirect('/static/embed.js', 302)
   embedJs() {}
 

@@ -8,6 +8,7 @@ import { runSuites } from './helpers/runner'
 import { waitForReady } from './helpers/wait'
 import { build as buildInputValidation } from './input-validation.e2e.test'
 import { build as buildPermissionMatrix } from './permission-matrix.e2e.test'
+import { build as buildQueries } from './queries.e2e.test'
 import { build as buildRateLimit } from './rate-limit.e2e.test'
 import { build as buildStatefulEdges } from './stateful-edges.e2e.test'
 import { build as buildTeamFlow } from './team-flow.e2e.test'
@@ -47,6 +48,7 @@ async function main() {
     buildTeamFlow(baseUrl),
     buildPermissionMatrix(baseUrl),
     buildDeliveryLogs(),
+    buildQueries(),
     // Rate-limit suite intentionally last — it burns per-user attempt counters.
     buildRateLimit(baseUrl)
   ]

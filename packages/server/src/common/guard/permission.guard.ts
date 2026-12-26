@@ -116,9 +116,13 @@ export class PermissionGuard implements CanActivate {
       inviteCode: team.inviteCode
     }
 
-    this.teamService.updateMember(teamId, user.id, {
-      lastSeenAt: timestamp()
-    })
+    // A page sends several requests at once. One write a minute is precise enough.
+    const now = timestamp()
+    if (now - (member.lastSeenAt || 0) >= 60) {
+      this.teamService.updateMember(teamId, user.id, {
+        lastSeenAt: now
+      })
+    }
 
     return true
   }

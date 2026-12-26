@@ -10,13 +10,15 @@ import { getAuthState, getDeviceId, setCookie, setDeviceId } from '@/utils'
 
 import { Toaster } from '@/components'
 import { REDIRECT_COOKIE_NAME } from '@/consts'
-import '@/i18n'
-import { AuthLayout } from '@/layouts'
+import { i18nReady } from '@/i18n'
+import { AuthLayout } from '@/layouts/Auth'
 import '@/styles/globals.scss'
 
 if (!getDeviceId()) {
   setDeviceId()
 }
+
+const RELOAD_KEY = 'kyndform:reloaded-at'
 
 const Fallback = () => {
   const { t } = useTranslation()
@@ -61,6 +63,16 @@ const App = ({ routes }: { routes: Route[] }) => {
 
 let root: Root | undefined
 
+// After a release, open tabs still ask for files of the previous version. Load the new version once.
+window.addEventListener('vite:preloadError', () => {
+  const lastReload = Number(sessionStorage.getItem(RELOAD_KEY))
+
+  if (Date.now() - lastReload > 60_000) {
+    sessionStorage.setItem(RELOAD_KEY, String(Date.now()))
+    window.location.reload()
+  }
+})
+
 async function loadRuntimeConfig() {
   try {
     const response = await fetch('/api/config', {
@@ -91,7 +103,7 @@ async function loadRuntimeConfig() {
 }
 
 async function bootstrap() {
-  await loadRuntimeConfig()
+  await Promise.all([loadRuntimeConfig(), i18nReady])
 
   const { default: routes } = await import('@/routes')
   const container = document.getElementById('root')!

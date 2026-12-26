@@ -12,6 +12,7 @@ import { slugify } from '@kyndform/utils'
 import { Async, Button, Image, Loader, Tabs, useToast } from '@/components'
 import { TEMPLATE_CATEGORIES } from '@/consts'
 import { useAppStore } from '@/store'
+import '@/styles/form-pages'
 import { TemplateGroupType, TemplateType } from '@/types'
 
 export interface TemplatesModelProps {

@@ -1,4 +1,4 @@
-import { FieldKindEnum } from '@kyndform/shared-types-enums'
+import { FieldKindEnum, FormField } from '@kyndform/shared-types-enums'
 import { InjectQueue } from '@nestjs/bull'
 import { Injectable } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
@@ -11,7 +11,77 @@ import { SubmissionService } from './submission.service'
 import { FORM_REPORT_RATE } from '@environments'
 import { flattenFields } from '@kyndform/answer-utils'
 import { helper } from '@kyndform/utils'
-import { FormReportModel, FormReportResponse } from '@model'
+import { FormReportModel, FormReportResponse, SubmissionModel } from '@model'
+
+const CHOICE_KINDS: string[] = [
+  FieldKindEnum.YES_NO,
+  FieldKindEnum.MULTIPLE_CHOICE,
+  FieldKindEnum.PICTURE_CHOICE,
+  'custom_single',
+  'custom_multiple'
+]
+const SCORE_KINDS: string[] = [FieldKindEnum.OPINION_SCALE, FieldKindEnum.RATING]
+
+/** Counts the answers per field while reading the submissions, so memory use stays small. */
+export async function summarizeAnswers(
+  fields: FormField[],
+  submissions: AsyncIterable<Pick<SubmissionModel, 'answers'>>
+): Promise<{ responses: FormReportResponse[]; total: number }> {
+  const rows = new Map(
+    fields.map(field => [field.id, { field, count: 0, sum: 0, chooses: [] as any[] }])
+  )
+  let total = 0
+
+  for await (const submission of submissions) {
+    const seen = new Set<string>()
+    total += 1
+
+    for (const answer of submission.answers || []) {
+      const row = answer && rows.get(answer.id)
+
+      if (!row || seen.has(answer.id)) {
+        continue
+      }
+
+      seen.add(answer.id)
+      row.count += 1
+
+      if (helper.isNil(answer.value)) {
+        continue
+      }
+
+      if (CHOICE_KINDS.includes(row.field.kind)) {
+        const choices = row.field.properties?.choices
+        const values =
+          answer.kind === FieldKindEnum.YES_NO ? [answer.value] : answer.value.value || []
+
+        if (helper.isValidArray(choices)) {
+          choices!.forEach((choice, index) => {
+            row.chooses[index] ??= { id: choice.id, count: 0 }
+            row.chooses[index].count += values.includes(choice.id) ? 1 : 0
+          })
+        }
+      } else if (SCORE_KINDS.includes(row.field.kind)) {
+        const value = Number(answer.value)
+
+        row.sum += value
+        row.chooses[value] = (row.chooses[value] || 0) + 1
+      }
+    }
+  }
+
+  const responses = [...rows.values()]
+    .filter(row => row.count > 0)
+    .map(({ field, count, sum, chooses }) => ({
+      id: field.id,
+      total,
+      count,
+      average: parseFloat((sum / count).toFixed(1)) || 0,
+      chooses
+    }))
+
+  return { responses, total }
+}
 
 @Injectable()
 export class FormReportService {
@@ -53,82 +123,12 @@ export class FormReportService {
       return
     }
 
-    const submissions = await this.submissionService.findAllByForm(formId)
-    if (submissions.length < 1) {
+    const { responses, total } = await summarizeAnswers(
+      flattenFields(form.fields),
+      this.submissionService.streamAnswers(formId)
+    )
+    if (total < 1) {
       return
-    }
-
-    const responses: FormReportResponse[] = []
-    const fields = flattenFields(form.fields)
-
-    for (const field of fields) {
-      const answers = submissions
-        .map(submission => submission.answers.find(answer => answer.id === field.id))
-        .filter(Boolean)
-      const count = answers.length
-
-      if (count < 1) {
-        continue
-      }
-
-      const response = {
-        id: field.id,
-        total: submissions.length,
-        count,
-        average: 0,
-        chooses: []
-      }
-
-      for (const answer of answers) {
-        if (helper.isNil(answer.value)) {
-          continue
-        }
-
-        switch (field.kind as any) {
-          case FieldKindEnum.YES_NO:
-          case FieldKindEnum.MULTIPLE_CHOICE:
-          case FieldKindEnum.PICTURE_CHOICE:
-          case 'custom_single':
-          case 'custom_multiple':
-            const choices = field.properties.choices
-
-            if (helper.isValidArray(choices)) {
-              let values = answer.value.value
-
-              if (answer.kind === FieldKindEnum.YES_NO) {
-                values = [answer.value]
-              }
-
-              response.chooses = choices!.map(choice => {
-                const count = values.includes(choice.id) ? 1 : 0
-                const prevChoice = response.chooses.find(row => row.id === choice.id)
-                const prevCount = prevChoice?.count ?? 0
-
-                return {
-                  id: choice.id,
-                  count: prevCount + count
-                } as any
-              })
-            }
-            break
-
-          case FieldKindEnum.OPINION_SCALE:
-          case FieldKindEnum.RATING:
-            const value = Number(answer.value)
-
-            response.average += value
-            response.chooses[value] = (response.chooses[value] || 0) + 1
-            break
-        }
-      }
-
-      response.average = parseFloat((response.average / response.count).toFixed(1))
-
-      if (isNaN(response.average)) {
-        response.average = 0
-      }
-
-      responses.push(response)
     }
 
     const formReport = await this.findById(formId)

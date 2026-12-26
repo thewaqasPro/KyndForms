@@ -3,7 +3,6 @@
 <head>
   <meta charset="utf-8" />
   <title>KyndForm</title>
-  <link href="https://cdnjs.cloudflare.com" rel="dns-prefetch" />
   <link href="https://js.stripe.com" rel="dns-prefetch" />
   <meta content="width=device-width, initial-scale=1" name="viewport" />
   <link href="/static/favicon.ico" rel="shortcut icon" />
@@ -18,9 +17,9 @@
   <meta content="KyndForm" name="apple-mobile-web-app-title" />
   <meta content="telephone=no,email=no" name="format-detection" />
   <meta content="on" http-equiv="x-dns-prefetch-control" />
+  <link href="/api/config" rel="preload" as="fetch" crossorigin="use-credentials" />
   <link href="/static/initial.css" rel="stylesheet" />
   <link href="/static/manifest.webmanifest" rel="manifest" />
-  <link defer href="https://cdnjs.cloudflare.com/ajax/libs/flag-icon-css/4.1.5/css/flag-icons.min.css" rel="stylesheet" />
 	<script>
 		;(function () {
 			const userAgent = window.navigator.userAgent;

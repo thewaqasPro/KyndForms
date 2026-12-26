@@ -70,11 +70,7 @@ export default ({ mode }: ConfigEnv) => {
               '@radix-ui/react-tabs',
               '@radix-ui/react-toast',
               '@radix-ui/react-tooltip',
-              '@radix-ui/react-visually-hidden',
-              'react-flow-renderer',
-              'react-resizable-panels',
-              'react-sortablejs',
-              'qrcode.react'
+              '@radix-ui/react-visually-hidden'
             ],
             kyndform: [
               '@heyooo-inc/react-router',

@@ -19,6 +19,9 @@ interface UpdateFiledOptions {
   updates: Record<string, any>
 }
 
+// Lists of forms do not show the content, which can be hundreds of kilobytes per form.
+const LIST_PROJECTION = '-fields -drafts -translations'
+
 @Injectable()
 export class FormService {
   constructor(
@@ -55,6 +58,11 @@ export class FormService {
     return this.formModel.find(conditions)
   }
 
+  async findIdsInTeam(teamId: string): Promise<string[]> {
+    const forms = await this.formModel.find({ teamId }).select('_id').lean()
+    return forms.map(form => String(form._id))
+  }
+
   async findAllInProject(projectId: string): Promise<FormModel[]> {
     return this.formModel.find({ projectId })
   }
@@ -78,6 +86,7 @@ export class FormService {
 
     return this.formModel
       .find(conditions)
+      .select(LIST_PROJECTION)
       .sort({
         updatedAt: -1
       })
@@ -131,7 +140,7 @@ export class FormService {
       conditions.name = literalSearchRegex(keyword)
     }
 
-    return this.formModel.find(conditions).sort({
+    return this.formModel.find(conditions).select(LIST_PROJECTION).sort({
       updatedAt: -1
     })
   }

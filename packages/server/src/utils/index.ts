@@ -1,4 +1,5 @@
 export * from './logger'
+export * from './http-cache'
 export * from './mongo'
 export * from './anti-bot'
 export * from './crypto'

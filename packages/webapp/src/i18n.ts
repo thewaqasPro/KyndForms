@@ -1,85 +1,59 @@
 import { locales } from '@kyndform/form-renderer'
-import i18n from 'i18next'
+import i18n, { BackendModule } from 'i18next'
 import LanguageDetector from 'i18next-browser-languagedetector'
 import { initReactI18next } from 'react-i18next'
 
 import { LOCALE_COOKIE_NAME } from '@/consts'
-import de from '@/locales/de.json'
 import en from '@/locales/en.json'
-import fr from '@/locales/fr.json'
-import it from '@/locales/it.json'
-import ja from '@/locales/ja.json'
-import pl from '@/locales/pl.json'
-import ptBR from '@/locales/pt-br.json'
-import zhCN from '@/locales/zh-cn.json'
-import zhTW from '@/locales/zh-tw.json'
 
-const resources = {
-  de: {
-    translation: {
-      ...de,
-      ...locales.de.translation
+type Translation = Record<string, unknown>
+
+// English is the fallback for every language. The others are only downloaded by those who use them.
+const LOADERS: Record<string, () => Promise<{ default: Translation }>> = {
+  de: () => import('@/locales/de.json'),
+  fr: () => import('@/locales/fr.json'),
+  it: () => import('@/locales/it.json'),
+  ja: () => import('@/locales/ja.json'),
+  pl: () => import('@/locales/pl.json'),
+  'pt-br': () => import('@/locales/pt-br.json'),
+  'zh-cn': () => import('@/locales/zh-cn.json'),
+  'zh-tw': () => import('@/locales/zh-tw.json')
+}
+
+function withFormTexts(lng: string, translation: Translation) {
+  return { ...translation, ...(locales as Record<string, Any>)[lng]?.translation }
+}
+
+const backend: BackendModule = {
+  type: 'backend',
+  init: () => undefined,
+  read: (lng, _namespace, callback) => {
+    const load = LOADERS[lng]
+
+    if (!load) {
+      return callback(new Error(`Unknown language: ${lng}`), null)
     }
-  },
-  en: {
-    translation: {
-      ...en,
-      ...locales.en.translation
-    }
-  },
-  fr: {
-    translation: {
-      ...fr,
-      ...locales.fr.translation
-    }
-  },
-  it: {
-    translation: {
-      ...it,
-      ...locales.it.translation
-    }
-  },
-  ja: {
-    translation: {
-      ...ja,
-      ...locales.ja.translation
-    }
-  },
-  pl: {
-    translation: {
-      ...pl,
-      ...locales.pl.translation
-    }
-  },
-  'pt-br': {
-    translation: {
-      ...ptBR,
-      ...locales['pt-br'].translation
-    }
-  },
-  'zh-cn': {
-    translation: {
-      ...zhCN,
-      ...locales['zh-cn'].translation
-    }
-  },
-  'zh-tw': {
-    translation: {
-      ...zhTW,
-      ...locales['zh-tw'].translation
-    }
+
+    load().then(
+      module => callback(null, withFormTexts(lng, module.default)),
+      error => callback(error, null)
+    )
   }
 }
 
-const SUPPORTED_LNGS = Object.keys(resources)
+const SUPPORTED_LNGS = ['en', ...Object.keys(LOADERS)]
 export const DEFAULT_LNG = 'en'
 
-i18n
+/** Resolves once the texts of the visitor's language are loaded. */
+export const i18nReady = i18n
+  .use(backend)
   .use(initReactI18next)
   .use(LanguageDetector)
   .init({
     lowerCaseLng: true,
-    resources,
+    resources: { en: { translation: withFormTexts('en', en) } },
+    partialBundledLanguages: true,
+    maxRetries: 1,
     fallbackLng: {
       default: [DEFAULT_LNG],
       zh: ['zh-cn']
@@ -89,6 +63,7 @@ i18n
       escapeValue: false
     },
     react: {
+      useSuspense: false,
       transSupportBasicHtmlNodes: true,
       transKeepBasicHtmlNodesFor: ['br', 'strong', 'b', 'i', 'a']
     },

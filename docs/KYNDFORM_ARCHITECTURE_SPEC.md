@@ -57,6 +57,11 @@
 * **Files:** `packages/server/src/apps/*` (`airtable.ts`, `discord.ts`, `email.ts`, `google-drive.ts`, `google-sheets.ts`, `hubspot.ts`, `lark-suite.ts`, `mailchimp.ts`, `notion.ts`, `slack.ts`, `telegram.ts`, `webhook.ts`, `zapier.ts`)
 * **Capabilities**: Structured modular outbound notification connectors with payload limits and streaming protection (`readLimitedWebhookResponse`).
 
+### E. Speed & Caching
+* **Files:** `packages/server/src/utils/http-cache.ts`, `packages/server/src/main.ts`
+* **Capabilities**: Responses are compressed, except event streams. Files with a content hash in their name are cached for a year; files that keep their name (such as `embed.js`) for one hour, so customer websites pick up releases quickly.
+* **Queries**: Reports stream submissions (`SubmissionService.streamAnswers`) instead of loading them all, and lists of forms leave out `fields`, `drafts` and `translations`. Use `FormService.findById` when the content is needed.
+
 ---
 
 ## 3. Webapp Architecture (`packages/webapp`)
@@ -81,6 +86,12 @@
 ### E. OAuth App Integration Service
 * **File:** `packages/webapp/src/services/app.ts`
 * **Capabilities**: Provides `AppService.detail` and `AppService.authorizationCode` helpers for OAuth client authorization flows in `packages/webapp/src/pages/auth/OAuth.tsx`.
+
+### F. Lazy Pages, Languages & Fonts
+* **Files:** `packages/webapp/src/routes/page.tsx`, `packages/webapp/src/i18n.ts`, `packages/webapp/src/styles/form-pages.ts`
+* **Capabilities**: Each page and each language other than English is downloaded when it is first needed. After a release, a page that can no longer load its old files reloads itself.
+* **Rule**: A page only has the styles it imports. Pages that show form previews or reports must import `@/styles/form-pages`.
+* **Rule**: `src/styles/fonts.scss` uses WOFF2 files. The TTF files next to them are the originals.
 
 ---
 

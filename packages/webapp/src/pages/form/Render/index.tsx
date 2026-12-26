@@ -1,4 +1,5 @@
 import { FormModel } from '@kyndform/shared-types-enums'
+import i18n from 'i18next'
 import { useState } from 'react'
 
 import { getPreferredLanguage } from './utils/brower-language'
@@ -23,13 +24,15 @@ export default function FormRender() {
   async function fetchData() {
     const result = await FormService.publicForm(formId)
 
-    setForm(result)
-    setLocale(
-      getPreferredLanguage(
-        LANGUAGES,
-        result?.form?.settings?.locale || result?.settings?.locale || LANGUAGES[0]
-      )
+    const preferredLocale = getPreferredLanguage(
+      LANGUAGES,
+      result?.form?.settings?.locale || result?.settings?.locale || LANGUAGES[0]
     )
+    // Otherwise the form would show up in another language first.
+    await i18n.loadLanguages(preferredLocale)
+
+    setForm(result)
+    setLocale(preferredLocale)
 
     return true
   }

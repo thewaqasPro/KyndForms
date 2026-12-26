@@ -11,6 +11,7 @@ import { helper, pickObject } from '@kyndform/utils'
 
 import { Button, ColorPicker, Form, ImageFormPicker, Modal, Select } from '@/components'
 import { useAppStore, useModal, useWorkspaceStore } from '@/store'
+import '@/styles/form-pages'
 
 import { BackgroundImage } from '../../form/Builder/RightSidebar/Design/Customize'
 import ImageBrightness from '../../form/Builder/RightSidebar/Question/ImageBrightness'
