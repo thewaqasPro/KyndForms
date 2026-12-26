@@ -19,8 +19,8 @@ interface UpdateFiledOptions {
   updates: Record<string, any>
 }
 
-// Lists of forms do not show the content, which can be hundreds of kilobytes per form.
-const LIST_PROJECTION = '-fields -drafts -translations'
+// `fields` and `_drafts` have to stay: `isDraft` and `canPublish` are worked out from them.
+const LIST_PROJECTION = '-translations'
 
 @Injectable()
 export class FormService {

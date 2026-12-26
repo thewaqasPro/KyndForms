@@ -60,7 +60,7 @@
 ### E. Speed & Caching
 * **Files:** `packages/server/src/utils/http-cache.ts`, `packages/server/src/main.ts`
 * **Capabilities**: Responses are compressed, except event streams. Files with a content hash in their name are cached for a year; files that keep their name (such as `embed.js`) for one hour, so customer websites pick up releases quickly.
-* **Queries**: Reports stream submissions (`SubmissionService.streamAnswers`) instead of loading them all, and lists of forms leave out `fields`, `drafts` and `translations`. Use `FormService.findById` when the content is needed.
+* **Queries**: Reports stream submissions (`SubmissionService.streamAnswers`) instead of loading them all, and lists of forms leave out `translations`. They must keep `fields` and `_drafts`, which `isDraft` and `canPublish` are worked out from.
 
 ---
 

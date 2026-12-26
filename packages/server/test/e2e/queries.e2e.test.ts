@@ -82,7 +82,7 @@ export function build() {
       assert.deepStrictEqual(seen, ['one', 'one'])
     }))
 
-  test('lists of forms leave out the content', () =>
+  test('lists of forms leave out translations and keep the draft state', () =>
     withModels(async (_, formService, __, forms) => {
       const { FormStatusEnum } = await import('@kyndform/shared-types-enums')
       await forms.collection.insertOne({
@@ -91,15 +91,18 @@ export function build() {
         projectId: 'project',
         name: 'Contact',
         status: FormStatusEnum.NORMAL,
-        drafts: [{ id: 'x' }],
-        fields: [{ id: 'x' }]
+        version: 0,
+        _drafts: JSON.stringify([{ id: 'x' }]),
+        fields: [{ id: 'x' }],
+        translations: { de: { x: { title: 'Titel' } } }
       } as any)
 
       const [form] = await formService.findAll('project', FormStatusEnum.NORMAL)
 
       assert.strictEqual(form.name, 'Contact')
-      assert.strictEqual(form.get('drafts'), undefined)
-      assert.strictEqual(form.get('fields'), undefined)
+      assert.strictEqual(form.get('translations'), undefined)
+      assert.strictEqual(form.get('isDraft'), false)
+      assert.strictEqual(form.get('canPublish'), false)
       assert.deepStrictEqual(await formService.findIdsInTeam('team'), ['form1'])
     }))
 
