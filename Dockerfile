@@ -1,4 +1,4 @@
-FROM node:20-alpine3.19 AS base
+FROM node:24-alpine3.24 AS base
 
 ARG APP_PATH=/app
 WORKDIR $APP_PATH
@@ -20,7 +20,7 @@ RUN cp -R $APP_PATH/packages/webapp/dist/static/. $APP_PATH/packages/server/stat
 RUN cp $APP_PATH/packages/webapp/dist/index.html $APP_PATH/packages/server/view/index.html
 RUN pnpm --filter=./packages/server --prod deploy --legacy /app/prod-server
 
-FROM node:20-alpine3.19 AS runner
+FROM node:24-alpine3.24 AS runner
 
 ARG APP_PATH=/app
 ENV NODE_ENV=production

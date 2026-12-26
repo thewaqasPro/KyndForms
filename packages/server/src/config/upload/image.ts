@@ -1,4 +1,7 @@
-import * as sharp from 'sharp'
+import type { Sharp } from 'sharp'
+
+// The CommonJS build exports the function itself, while its types describe a default export.
+const sharp: typeof import('sharp').default = require('sharp')
 
 export const MAX_REMOTE_IMAGE_BYTES = 10 * 1024 * 1024
 
@@ -21,7 +24,7 @@ export interface SafeImageResult {
   extension: string
 }
 
-function setOutputFormat(pipeline: sharp.Sharp, format: SafeImageFormat): sharp.Sharp {
+function setOutputFormat(pipeline: Sharp, format: SafeImageFormat): Sharp {
   switch (format) {
     case 'gif':
       return pipeline.gif()
@@ -45,7 +48,7 @@ export async function sanitizeRemoteImage(
 
   const image = sharp(buffer, {
     animated: true,
-    failOnError: true,
+    failOn: 'warning',
     limitInputPixels: MAX_INPUT_IMAGE_PIXELS,
     sequentialRead: true
   })
