@@ -1,6 +1,5 @@
-import got from 'got'
-
 import { FormModel, SubmissionModel } from '@model'
+import { sendIntegrationRequest, skipDelivery } from '@utils'
 
 export interface AirtableConfig {
   baseId: string
@@ -46,7 +45,9 @@ export default {
     }
   ],
   run: async ({ config, submission }: RunArgs) => {
-    if (!config?.baseId || !config?.tableName || !config?.token) return
+    if (!config?.baseId || !config?.tableName || !config?.token) {
+      return skipDelivery('Missing Airtable base ID, table name or token')
+    }
 
     const fields: Record<string, unknown> = {}
 
@@ -64,16 +65,15 @@ export default {
 
     const url = `https://api.airtable.com/v0/${encodeURIComponent(config.baseId)}/${encodeURIComponent(config.tableName)}`
 
-    await got.post(url, {
+    return sendIntegrationRequest({
+      url,
       headers: {
         Authorization: `Bearer ${config.token}`,
         'Content-Type': 'application/json'
       },
       json: {
         fields
-      },
-      timeout: 15000,
-      retry: 1
+      }
     })
   }
 }

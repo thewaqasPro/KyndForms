@@ -6,7 +6,7 @@ import {
   WorkspaceIntegrationInput,
   WorkspaceIntegrationType
 } from '@graphql'
-import { helper } from '@kyndform/utils'
+import { helper, pickObject } from '@kyndform/utils'
 import { TeamModel } from '@model'
 import { Args, Mutation, Query, Resolver } from '@nestjs/graphql'
 import { AppService, IntegrationService } from '@service'
@@ -66,11 +66,18 @@ export class WorkspaceIntegrationResolver {
       throw new BadRequestException(`Integration app "${input.appId}" not found`)
     }
 
-    await this.integrationService.setWorkspaceIntegrationConfig(
-      input.teamId,
-      input.appId,
-      input.config
+    // Merge known settings only. Omitted settings keep their stored value; an empty string clears one.
+    const settingNames: string[] = ((app as any).settings || []).map((s: any) => s.name)
+    const updates = pickObject(
+      input.config,
+      settingNames.filter(name => input.config?.[name] !== undefined)
     )
+
+    if (helper.isEmpty(updates)) {
+      throw new BadRequestException('Invalid attributes arguments')
+    }
+
+    await this.integrationService.updateWorkspaceIntegration(input.teamId, input.appId, updates)
     return true
   }
 

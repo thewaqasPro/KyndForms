@@ -143,10 +143,10 @@ const PodiumConfigModal: FC<ConfigModalProps> = ({
             <Form.Item
               name="locationUid"
               label="Default Location UID"
-              footer="The primary Location UID from your Podium account URL (e.g. 0f732703-b9a1-5dc4-a05d-387669bdc574)."
+              footer="The primary Location UID from your Podium account URL (e.g. 00000000-0000-0000-0000-000000000000)."
               rules={[{ required: true, message: 'Location UID is required' }]}
             >
-              <Input placeholder="0f732703-b9a1-5dc4-a05d-387669bdc574" />
+              <Input placeholder="00000000-0000-0000-0000-000000000000" />
             </Form.Item>
 
             <div className="border-accent-light bg-accent-light/10 !mt-6 space-y-3 rounded-xl border p-4">
@@ -166,7 +166,7 @@ const PodiumConfigModal: FC<ConfigModalProps> = ({
                 label="OAuth Client ID"
                 footer="Client ID from your Podium Developer Application."
               >
-                <Input placeholder="01a1f072-c542-..." />
+                <Input placeholder="Your OAuth client ID" />
               </Form.Item>
 
               <Form.Item
@@ -174,7 +174,7 @@ const PodiumConfigModal: FC<ConfigModalProps> = ({
                 label="OAuth Client Secret"
                 footer="Client Secret from your Podium Developer Application."
               >
-                <Input placeholder="311364ae..." />
+                <Input placeholder="Your OAuth client secret" />
               </Form.Item>
 
               <Form.Item
@@ -182,7 +182,7 @@ const PodiumConfigModal: FC<ConfigModalProps> = ({
                 label="OAuth Refresh Token"
                 footer="OAuth refresh token used to generate fresh access tokens."
               >
-                <Input placeholder="49c48039c0dfcc7..." />
+                <Input placeholder="Your OAuth refresh token" />
               </Form.Item>
             </div>
           </Form.Simple>
@@ -201,7 +201,11 @@ export default function WorkspaceIntegrations() {
 
   const currentTeamId = workspace?.id || workspaceId
 
-  const { data: workspaceIntegrations = [], refresh } = useRequest(
+  const {
+    data: workspaceIntegrations = [],
+    error,
+    refresh
+  } = useRequest(
     async () => {
       if (!currentTeamId) return []
       return await IntegrationService.getWorkspaceIntegrations(currentTeamId)
@@ -267,6 +271,13 @@ export default function WorkspaceIntegrations() {
           </p>
         </div>
       </div>
+
+      {error && (
+        <div className="text-error mt-4 text-sm">
+          Saved connections could not be loaded, so they may look disconnected below. Reload the
+          page before making changes.
+        </div>
+      )}
 
       <div className="mt-6 grid grid-cols-1 gap-4">
         {WORKSPACE_APPS.map(app => {

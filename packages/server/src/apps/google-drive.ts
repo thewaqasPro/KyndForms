@@ -5,6 +5,7 @@ import { Readable } from 'stream'
 
 import { helper } from '@kyndform/utils'
 import { FormModel, SubmissionModel } from '@model'
+import { skipDelivery } from '@utils'
 
 export interface GoogleDriveConfig {
   folderId: string
@@ -50,7 +51,9 @@ export default {
     }
   ],
   run: async ({ config, submission, form }: RunArgs) => {
-    if (!config?.folderId || !config?.clientEmail || !config?.privateKey) return
+    if (!config?.folderId || !config?.clientEmail || !config?.privateKey) {
+      return skipDelivery('Missing Google Drive folder ID or service account credentials')
+    }
 
     const auth = new google.auth.JWT({
       email: config.clientEmail,
@@ -63,37 +66,46 @@ export default {
 
     const drive = google.drive({ version: 'v3', auth })
 
-    // 1. Upload Submission Summary as a structured JSON file
-    try {
-      const summaryData = {
-        formId: form.id,
-        formName: form.name,
-        submissionId: submission.id,
-        submittedAt: new Date().toISOString(),
-        answers: submission.answers,
-        hiddenFields: submission.hiddenFields,
-        variables: submission.variables
+    const uploaded: string[] = []
+
+    // Bull retries the whole job, so skip files that an earlier attempt already uploaded.
+    const uploadOnce = async (
+      name: string,
+      createMedia: () => { mimeType?: string; body: any }
+    ) => {
+      const escape = (value: string) => value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")
+      const existing = await drive.files.list({
+        q: `name = '${escape(name)}' and '${escape(config.folderId)}' in parents and trashed = false`,
+        fields: 'files(id)',
+        pageSize: 1
+      })
+
+      if (!existing.data.files?.length) {
+        await drive.files.create({
+          requestBody: { name, parents: [config.folderId] },
+          media: createMedia()
+        })
       }
 
-      const summaryStream = new Readable()
-      summaryStream.push(JSON.stringify(summaryData, null, 2))
-      summaryStream.push(null)
-
-      const safeFormName = (form.name || 'form').replace(/[^a-zA-Z0-9_-]/g, '_')
-
-      await drive.files.create({
-        requestBody: {
-          name: `Submission_${safeFormName}_${submission.id}.json`,
-          parents: [config.folderId]
-        },
-        media: {
-          mimeType: 'application/json',
-          body: summaryStream
-        }
-      })
-    } catch (err) {
-      console.error('[GoogleDrive] Failed to create submission JSON:', err)
+      uploaded.push(name)
     }
+
+    // 1. Upload Submission Summary as a structured JSON file
+    const summaryData = {
+      formId: form.id,
+      formName: form.name,
+      submissionId: submission.id,
+      submittedAt: new Date().toISOString(),
+      answers: submission.answers,
+      hiddenFields: submission.hiddenFields,
+      variables: submission.variables
+    }
+    const safeFormName = (form.name || 'form').replace(/[^a-zA-Z0-9_-]/g, '_')
+
+    await uploadOnce(`Submission_${safeFormName}_${submission.id}.json`, () => ({
+      mimeType: 'application/json',
+      body: Readable.from([JSON.stringify(summaryData, null, 2)])
+    }))
 
     // 2. Upload any uploaded file attachments
     const fileAnswers =
@@ -102,32 +114,29 @@ export default {
       ) || []
 
     for (const fileAnswer of fileAnswers) {
-      try {
-        let fileUrl = ''
-        let filename = 'attachment'
+      let fileUrl = ''
+      let filename = 'attachment'
 
-        if (typeof fileAnswer.value === 'string' && helper.isURL(fileAnswer.value)) {
-          fileUrl = fileAnswer.value
-        } else if (fileAnswer.value && typeof fileAnswer.value === 'object') {
-          fileUrl = fileAnswer.value.url
-          filename = fileAnswer.value.filename || 'attachment'
-        }
-
-        if (fileUrl) {
-          const fileStream = got.stream(fileUrl, { timeout: 10000 })
-          await drive.files.create({
-            requestBody: {
-              name: `${submission.id}_${filename}`,
-              parents: [config.folderId]
-            },
-            media: {
-              body: fileStream
-            }
-          })
-        }
-      } catch (err) {
-        console.error('[GoogleDrive] Failed to upload attachment:', err)
+      if (typeof fileAnswer.value === 'string' && helper.isURL(fileAnswer.value)) {
+        fileUrl = fileAnswer.value
+      } else if (fileAnswer.value && typeof fileAnswer.value === 'object') {
+        fileUrl = fileAnswer.value.url
+        filename = fileAnswer.value.filename || 'attachment'
       }
+
+      if (fileUrl) {
+        // The field ID keeps same-named files from different questions apart.
+        await uploadOnce(`${submission.id}_${fileAnswer.id}_${filename}`, () => ({
+          body: got.stream(fileUrl, { timeout: 10_000 })
+        }))
+      }
+    }
+
+    return {
+      endpointUrl: 'https://www.googleapis.com/upload/drive/v3/files',
+      requestMethod: 'POST',
+      requestPayload: { folderId: config.folderId, files: uploaded },
+      responseStatus: 200
     }
   }
 }

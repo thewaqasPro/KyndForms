@@ -1,8 +1,8 @@
 import { FieldKindEnum } from '@kyndform/shared-types-enums'
-import got from 'got'
 
 import { helper } from '@kyndform/utils'
 import { FormModel, SubmissionModel } from '@model'
+import { md5, sendIntegrationRequest, skipDelivery } from '@utils'
 
 export interface MailchimpConfig {
   apiKey: string
@@ -39,7 +39,9 @@ export default {
     }
   ],
   run: async ({ config, submission }: RunArgs) => {
-    if (!config?.apiKey || !config?.listId) return
+    if (!config?.apiKey || !config?.listId) {
+      return skipDelivery('Missing Mailchimp API key or audience ID')
+    }
 
     const datacenter = config.apiKey.split('-')[1] || 'us1'
 
@@ -61,25 +63,27 @@ export default {
       }
     }
 
-    if (!email) return
+    if (!email) return skipDelivery('Submission does not contain a valid email address')
 
-    const url = `https://${datacenter}.api.mailchimp.com/3.0/lists/${config.listId}/members`
+    const url = `https://${datacenter}.api.mailchimp.com/3.0/lists/${config.listId}/members/${md5(email)}`
 
-    await got.post(url, {
+    // PUT adds new contacts and updates existing ones. `status_if_new` keeps the current status of
+    // existing contacts, so nobody who unsubscribed is subscribed again.
+    return sendIntegrationRequest({
+      method: 'put',
+      url,
       headers: {
         Authorization: `Basic ${Buffer.from(`any:${config.apiKey}`).toString('base64')}`,
         'Content-Type': 'application/json'
       },
       json: {
         email_address: email,
-        status: 'subscribed',
+        status_if_new: 'subscribed',
         merge_fields: {
-          FNAME: firstName,
-          LNAME: lastName
+          ...(firstName ? { FNAME: firstName } : {}),
+          ...(lastName ? { LNAME: lastName } : {})
         }
-      },
-      timeout: 15000,
-      retry: 1
+      }
     })
   }
 }

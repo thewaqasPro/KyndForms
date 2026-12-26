@@ -1,7 +1,6 @@
-import got from 'got'
-
 import { answersToHtml } from '@kyndform/answer-utils'
 import { FormModel, SubmissionModel } from '@model'
+import { sendIntegrationRequest, skipDelivery } from '@utils'
 
 export interface TelegramConfig {
   botToken: string
@@ -53,21 +52,24 @@ export default {
     }
   ],
   run: async ({ config, submission, form }: RunArgs) => {
-    if (!config?.botToken || !config?.chatId) return
+    if (!config?.botToken || !config?.chatId) {
+      return skipDelivery('Missing Telegram bot token or chat ID')
+    }
 
     const htmlAnswers = answersToHtml(submission.answers || [])
     const textAnswers = stripHtml(htmlAnswers)
 
     const message = `📋 <b>New Submission: ${escapeTelegramHtml(form.name)}</b>\n\n${textAnswers}\n\n<i>Submission ID: ${escapeTelegramHtml(submission.id)}</i>`
 
-    await got.post(`https://api.telegram.org/bot${config.botToken}/sendMessage`, {
+    return sendIntegrationRequest({
+      url: `https://api.telegram.org/bot${config.botToken}/sendMessage`,
+      logUrl: 'https://api.telegram.org/bot[hidden]/sendMessage',
       json: {
         chat_id: config.chatId,
         text: message,
         parse_mode: 'HTML'
       },
-      timeout: 10000,
-      retry: 1
+      timeout: 10_000
     })
   }
 }

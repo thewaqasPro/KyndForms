@@ -1,6 +1,5 @@
-import got from 'got'
-
 import { FormModel, SubmissionModel } from '@model'
+import { sendIntegrationRequest, skipDelivery } from '@utils'
 
 export interface NotionConfig {
   databaseId: string
@@ -37,7 +36,9 @@ export default {
     }
   ],
   run: async ({ config, submission, form }: RunArgs) => {
-    if (!config?.databaseId || !config?.apiKey) return
+    if (!config?.databaseId || !config?.apiKey) {
+      return skipDelivery('Missing Notion database ID or API key')
+    }
 
     // Clean database ID (strip dashes or format standard UUID)
     const rawDbId = config.databaseId.replace(/-/g, '')
@@ -84,15 +85,14 @@ export default {
       children: childrenBlocks
     }
 
-    await got.post('https://api.notion.com/v1/pages', {
+    return sendIntegrationRequest({
+      url: 'https://api.notion.com/v1/pages',
       headers: {
         Authorization: `Bearer ${config.apiKey}`,
         'Notion-Version': '2022-06-28',
         'Content-Type': 'application/json'
       },
-      json: payload,
-      timeout: 15000,
-      retry: 1
+      json: payload
     })
   }
 }

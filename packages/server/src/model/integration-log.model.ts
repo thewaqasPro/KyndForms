@@ -4,7 +4,9 @@ import { Document } from 'mongoose'
 export enum IntegrationDeliveryStatusEnum {
   SUCCESS = 'success',
   FAILED = 'failed',
-  SKIPPED = 'skipped'
+  SKIPPED = 'skipped',
+  /** Held back because the integration is broken. Can be replayed once it is fixed. */
+  PAUSED = 'paused'
 }
 
 @Schema({

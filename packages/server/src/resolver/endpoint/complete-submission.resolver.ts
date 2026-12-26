@@ -221,7 +221,7 @@ export class CompleteSubmissionResolver {
     this.formReportService.addQueue(form.id)
 
     // Integration Queue
-    this.integrationService.addQueue(form, submissionId)
+    this.integrationService.addQueue(form, submissionId, category)
 
     return result
   }

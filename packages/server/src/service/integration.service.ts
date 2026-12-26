@@ -1,3 +1,4 @@
+import { SubmissionCategoryEnum } from '@kyndform/shared-types-enums'
 import { InjectQueue } from '@nestjs/bull'
 import { Injectable } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
@@ -5,22 +6,28 @@ import { Queue } from 'bull'
 import { Model } from 'mongoose'
 import * as apps from 'src/apps'
 
+import { IntegrationDeliveryService } from './integration-delivery.service'
 import {
   FormModel,
+  IntegrationDeliveryStatusEnum,
   IntegrationModel,
   IntegrationStatusEnum,
   WorkspaceIntegrationModel
 } from '@model'
+import { Logger } from '@utils'
 
 @Injectable()
 export class IntegrationService {
+  private readonly logger = new Logger(IntegrationService.name)
+
   constructor(
     @InjectModel(IntegrationModel.name)
     private readonly integrationModel: Model<IntegrationModel>,
     @InjectModel(WorkspaceIntegrationModel.name)
     private readonly workspaceIntegrationModel: Model<WorkspaceIntegrationModel>,
     @InjectQueue('IntegrationQueue') private readonly integrationQueue: Queue,
-    @InjectQueue('SubmissionNotificationQueue') private readonly submissionNotificationQueue: Queue
+    @InjectQueue('SubmissionNotificationQueue') private readonly submissionNotificationQueue: Queue,
+    private readonly deliveryService: IntegrationDeliveryService
   ) {}
 
   async findById(id: string): Promise<IntegrationModel | null> {
@@ -122,18 +129,6 @@ export class IntegrationService {
     )
   }
 
-  public async setWorkspaceIntegrationConfig(
-    teamId: string,
-    appId: string,
-    config: Record<string, any>
-  ): Promise<WorkspaceIntegrationModel | null> {
-    return this.workspaceIntegrationModel.findOneAndUpdate(
-      { teamId, appId },
-      { config, isActive: true },
-      { upsert: true, new: true }
-    )
-  }
-
   public async deleteWorkspaceIntegration(teamId: string, appId: string): Promise<boolean> {
     const res = await this.workspaceIntegrationModel.deleteOne({ teamId, appId })
     return (res.deletedCount ?? 0) > 0
@@ -143,44 +138,121 @@ export class IntegrationService {
     return Object.values(apps).find(app => app?.id === appId) || apps[appId]
   }
 
-  public async addQueue(form: FormModel, submissionId: string): Promise<void> {
-    // Email notification Queue
-    if ((form.settings as any)?.enableEmailNotification) {
-      this.submissionNotificationQueue.add({
+  /**
+   * Hands a new submission to every integration of the form. Submissions that are not sent right
+   * now are still recorded in the delivery logs, so that they can be replayed.
+   *
+   * Never rejects: the submission is already saved, and callers do not wait for this.
+   */
+  public async addQueue(
+    form: FormModel,
+    submissionId: string,
+    category: SubmissionCategoryEnum = SubmissionCategoryEnum.INBOX
+  ): Promise<void> {
+    const isSpam = category === SubmissionCategoryEnum.SPAM
+
+    try {
+      if ((form.settings as any)?.enableEmailNotification && !isSpam) {
+        await this.submissionNotificationQueue.add({
+          formId: form.id,
+          submissionId
+        })
+      }
+    } catch (err: any) {
+      this.logger.error(
+        `Failed to queue email notification for submission ${submissionId}: ${err?.message}`
+      )
+    }
+
+    try {
+      const integrations = await this.integrationModel.find({
         formId: form.id,
-        submissionId
+        status: {
+          $in: [
+            IntegrationStatusEnum.ACTIVE,
+            IntegrationStatusEnum.DEGRADED,
+            IntegrationStatusEnum.BROKEN
+          ]
+        }
       })
+
+      await Promise.all(
+        integrations.map(integration => this.dispatch(form, submissionId, integration, isSpam))
+      )
+    } catch (err: any) {
+      this.logger.error(
+        `Failed to dispatch integrations for submission ${submissionId}: ${err?.message}`
+      )
+    }
+  }
+
+  private async dispatch(
+    form: FormModel,
+    submissionId: string,
+    integration: IntegrationModel,
+    isSpam: boolean
+  ): Promise<void> {
+    const app = this.findAppById(integration.appId)
+
+    if (!app || typeof (app as any).run !== 'function') {
+      return
     }
 
-    const integrations = await this.integrationModel.find({
-      formId: form.id,
-      status: {
-        $in: [IntegrationStatusEnum.ACTIVE, IntegrationStatusEnum.DEGRADED]
-      }
-    })
+    const record = (status: IntegrationDeliveryStatusEnum, errorMessage: string) =>
+      this.deliveryService.recordAttempt({
+        formId: form.id,
+        integrationId: integration.id,
+        appId: integration.appId,
+        submissionId,
+        attempts: 0,
+        status,
+        errorMessage,
+        form,
+        integration
+      })
 
-    for (const integration of integrations) {
-      const app = this.findAppById(integration.appId)
-
-      if (app && typeof (app as any).run === 'function') {
-        this.integrationQueue.add(
-          {
-            appId: integration.appId,
-            formId: form.id,
-            integrationId: integration.id,
-            submissionId
-          },
-          {
-            attempts: 3,
-            backoff: {
-              type: 'exponential',
-              delay: 60_000
-            },
-            removeOnComplete: true
-          }
+    try {
+      if (isSpam) {
+        await record(IntegrationDeliveryStatusEnum.SKIPPED, 'Submission was flagged as spam')
+      } else if (integration.status === IntegrationStatusEnum.BROKEN) {
+        await record(
+          IntegrationDeliveryStatusEnum.PAUSED,
+          'Not sent because this integration is paused after repeated failures. Fix the connection, then replay this delivery.'
         )
+      } else {
+        await this.enqueue(form.id, submissionId, integration)
       }
+    } catch (err: any) {
+      this.logger.error(
+        `Failed to dispatch ${integration.appId} for submission ${submissionId}: ${err?.message}`
+      )
     }
+  }
+
+  private async enqueue(
+    formId: string,
+    submissionId: string,
+    integration: IntegrationModel
+  ): Promise<void> {
+    await this.integrationQueue.add(
+      {
+        appId: integration.appId,
+        formId,
+        integrationId: integration.id,
+        submissionId
+      },
+      {
+        attempts: 3,
+        backoff: {
+          type: 'exponential',
+          delay: 60_000
+        },
+        // Must outlast a slow token refresh. Bull would otherwise retry a job that is still running
+        // and deliver the submission twice.
+        timeout: 180_000,
+        removeOnComplete: true
+      }
+    )
   }
 
   public async retryDelivery(
@@ -205,22 +277,7 @@ export class IntegrationService {
       return false
     }
 
-    await this.integrationQueue.add(
-      {
-        appId: integration.appId,
-        formId: form.id,
-        integrationId: integration.id,
-        submissionId
-      },
-      {
-        attempts: 3,
-        backoff: {
-          type: 'exponential',
-          delay: 60_000
-        },
-        removeOnComplete: true
-      }
-    )
+    await this.enqueue(form.id, submissionId, integration)
 
     return true
   }

@@ -32,7 +32,10 @@ export class PermissionGuard implements CanActivate {
     let req = ctx.getContext()?.req
     let args = ctx.getArgs()
 
-    if (context.getType() === 'http' || helper.isEmpty(req) || helper.isEmpty(args?.input)) {
+    if (context.getType<string>() === 'graphql' && helper.isEmpty(args?.input)) {
+      // Operations such as `workspaceIntegrations(teamId)` take bare arguments, not an input.
+      args = { input: args ?? {} }
+    } else if (context.getType() === 'http' || helper.isEmpty(req)) {
       req = context.switchToHttp().getRequest()
       args = {
         input: {

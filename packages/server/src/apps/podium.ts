@@ -4,6 +4,7 @@ import got from 'got'
 import { parsePlainAnswer } from '@kyndform/answer-utils'
 import { helper } from '@kyndform/utils'
 import { FormModel, SubmissionModel } from '@model'
+import { skipDelivery } from '@utils'
 
 export interface PodiumConfig {
   apiToken: string
@@ -23,6 +24,11 @@ interface RunArgs {
   submission: SubmissionModel
   form: FormModel
   onConfigUpdate?: (updates: Record<string, any>) => Promise<void>
+  /**
+   * Runs a token refresh while holding the lock for these credentials. The callback receives the
+   * credentials as currently stored, which another job may already have refreshed.
+   */
+  withLatestConfig?: <T>(callback: (latest: PodiumConfig) => Promise<T>) => Promise<T>
 }
 
 export interface PodiumContactPayload {
@@ -45,9 +51,48 @@ export function cleanPropertyKey(title: string): string {
   return title.replace(/\s*\*+\s*$/, '').trim()
 }
 
+// "What's your name?", "Your full name", "First name", "Name *"
+const NAME_QUESTION =
+  /^(?:(?:what(?:['\u2019]s| is)|please|enter|tell us|may we have|can we have)\s+)*(?:(?:your|the|contact|lead|customer|client)\s+)*(full |first |last |family |given |preferred )?(?:sur)?name\b/i
+// The same question inside a longer sentence: "Hi there! What is your name?"
+const NAME_IN_SENTENCE = /\b(?:your|full|first)\s+name\b/i
+const LAST_NAME_QUESTION = /\b(?:last|family)\s+name\b|\bsurname\b/i
+// "Name of your company", "First name of your partner"
+const NOT_THE_LEAD = /\bname\s+(?:of|for)\b/i
+// Quiz intro screens that ask for the visitor's name without using the word "name".
+const INTRO_QUESTION = /find\s+the\s+perfect|dream\s+style/i
+
+function findLeadName(answers: SubmissionModel['answers']): string {
+  if (!Array.isArray(answers)) return ''
+
+  for (const a of answers) {
+    if (a.kind === FieldKindEnum.FULL_NAME && a.value && typeof a.value === 'object') {
+      const name = [a.value.firstName, a.value.lastName]
+        .map(part => part?.trim())
+        .filter(Boolean)
+        .join(' ')
+      if (name) return name
+    }
+  }
+
+  const texts = answers
+    .filter(a => typeof a.title === 'string' && typeof a.value === 'string' && a.value.trim())
+    .map(a => ({ title: String(a.title).trim(), value: a.value.trim() }))
+  const candidates = texts.filter(a => !NOT_THE_LEAD.test(a.title))
+  const exact = candidates.filter(a => NAME_QUESTION.test(a.title))
+  const named = exact.length ? exact : candidates.filter(a => NAME_IN_SENTENCE.test(a.title))
+  const last = named.find(a => LAST_NAME_QUESTION.test(a.title))
+  const first = named.find(a => a !== last && !LAST_NAME_QUESTION.test(a.title))
+
+  if (first && last && /\bfirst\s+name\b|\bgiven\s+name\b/i.test(first.title)) {
+    return `${first.value} ${last.value}`
+  }
+
+  return first?.value || last?.value || texts.find(a => INTRO_QUESTION.test(a.title))?.value || ''
+}
+
 export function extractPodiumData(submission: SubmissionModel, config?: PodiumConfig) {
   let email = ''
-  let fullName = ''
   let phone = ''
   const attributes: Array<{ uid?: string; name: string; value: string }> = []
   const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -56,24 +101,10 @@ export function extractPodiumData(submission: SubmissionModel, config?: PodiumCo
     for (const a of submission.answers) {
       if (a.kind === FieldKindEnum.EMAIL && helper.isEmail(a.value)) {
         email = String(a.value).trim().toLowerCase()
-      } else if (a.kind === FieldKindEnum.FULL_NAME && a.value && typeof a.value === 'object') {
-        const first = a.value.firstName?.trim() || ''
-        const last = a.value.lastName?.trim() || ''
-        fullName = [first, last].filter(Boolean).join(' ')
       } else if (a.kind === FieldKindEnum.PHONE_NUMBER && a.value) {
         phone = typeof a.value === 'object' ? a.value.phone : String(a.value)
       } else if (!email && a.title && /email/i.test(a.title) && helper.isEmail(a.value)) {
         email = String(a.value).trim().toLowerCase()
-      } else if (
-        !fullName &&
-        a.title &&
-        (/(your|full|first)?\s*name/i.test(a.title) ||
-          /find\s+the\s+perfect/i.test(a.title) ||
-          /dream\s+style/i.test(a.title)) &&
-        typeof a.value === 'string' &&
-        a.value.trim() !== ''
-      ) {
-        fullName = a.value.trim()
       }
 
       if (a.title) {
@@ -112,7 +143,7 @@ export function extractPodiumData(submission: SubmissionModel, config?: PodiumCo
     }
   }
 
-  return { email, fullName, phone, attributes }
+  return { email, fullName: findLeadName(submission.answers), phone, attributes }
 }
 
 export function buildPodiumContactPayload(
@@ -208,6 +239,104 @@ export function buildPodiumContactPayload(
   return payload
 }
 
+const CONTACTS_URL = 'https://api.podium.com/v4/contacts'
+const TOKEN_URL = 'https://api.podium.com/oauth/token'
+
+function cleanToken(token: string): string {
+  return token.trim().replace(/^Bearer\s+/i, '')
+}
+
+function canRefresh(config: PodiumConfig): boolean {
+  return Boolean(
+    config.refreshToken?.trim() && config.clientId?.trim() && config.clientSecret?.trim()
+  )
+}
+
+async function postContact(token: string, payload: PodiumContactPayload) {
+  try {
+    const res: any = await got.post(CONTACTS_URL, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+        'Content-Type': 'application/json'
+      },
+      json: payload,
+      responseType: 'json',
+      timeout: 15000,
+      retry: 0
+    })
+
+    return {
+      endpointUrl: CONTACTS_URL,
+      requestMethod: 'POST',
+      requestPayload: payload,
+      responseStatus: res?.statusCode,
+      responseBody: res?.body
+    }
+  } catch (err: any) {
+    err.diagnosticUrl = CONTACTS_URL
+    err.diagnosticMethod = 'POST'
+    err.diagnosticPayload = payload
+    throw err
+  }
+}
+
+/**
+ * Creates the contact. Podium rejects the whole request (400 or 500) when a tag or attribute UID
+ * is unknown, so in that case the lead is saved without them rather than lost.
+ */
+async function createContact(token: string, payload: PodiumContactPayload) {
+  try {
+    return { response: await postContact(token, payload), tagsApplied: true }
+  } catch (err: any) {
+    const status = err?.response?.statusCode
+
+    if (![400, 500].includes(status) || !(payload.tags?.length || payload.attributes?.length)) {
+      throw err
+    }
+
+    const { tags: _tags, attributes: _attributes, ...corePayload } = payload
+
+    try {
+      return { response: await postContact(token, corePayload), tagsApplied: false }
+    } catch {
+      throw err
+    }
+  }
+}
+
+async function requestNewToken(
+  config: PodiumConfig
+): Promise<{ apiToken: string; refreshToken?: string }> {
+  const params = {
+    grant_type: 'refresh_token',
+    client_id: config.clientId!.trim(),
+    client_secret: config.clientSecret!.trim(),
+    refresh_token: config.refreshToken!.trim()
+  }
+  const options = { responseType: 'json' as const, timeout: 10000, retry: 0 }
+  let res: any
+
+  try {
+    // Standard OAuth 2.0 uses application/x-www-form-urlencoded
+    res = await got.post(TOKEN_URL, { ...options, form: params })
+  } catch (err: any) {
+    // Only fall back when Podium rejected the format. After a timeout the refresh token may already
+    // be spent, and the next attempt has to read the stored credentials again.
+    if (!err?.response) throw err
+    res = await got.post(TOKEN_URL, { ...options, json: params })
+  }
+
+  if (!res?.body?.access_token) {
+    throw new Error('Podium did not return a new access token')
+  }
+
+  return {
+    apiToken: cleanToken(String(res.body.access_token)),
+    ...(res.body.refresh_token ? { refreshToken: String(res.body.refresh_token).trim() } : {})
+  }
+}
+
 export default {
   id: 'podium',
   name: 'Podium',
@@ -228,10 +357,10 @@ export default {
       type: 'text',
       name: 'locationUid',
       label: 'Location UID',
-      placeholder: '0f732703-b9a1-5dc4-a05d-387669bdc574',
+      placeholder: '00000000-0000-0000-0000-000000000000',
       required: true,
       description:
-        'The Location UID from your Podium account URL (e.g. 0f732703-b9a1-5dc4-a05d-387669bdc574).'
+        'The Location UID from your Podium account URL (e.g. 00000000-0000-0000-0000-000000000000).'
     },
     {
       type: 'text',
@@ -255,7 +384,7 @@ export default {
       type: 'text',
       name: 'refreshToken',
       label: 'OAuth Refresh Token',
-      placeholder: '49c48039c0dfcc7...',
+      placeholder: 'Your OAuth refresh token',
       required: false,
       description:
         'Used to automatically generate a fresh access token whenever the current token expires.'
@@ -264,7 +393,7 @@ export default {
       type: 'text',
       name: 'clientId',
       label: 'OAuth Client ID',
-      placeholder: '01a1f072-c542-...',
+      placeholder: 'Your OAuth client ID',
       required: false,
       description: 'Your Podium Developer App Client ID for automatic token refresh.'
     },
@@ -272,198 +401,88 @@ export default {
       type: 'text',
       name: 'clientSecret',
       label: 'OAuth Client Secret',
-      placeholder: '311364ae...',
+      placeholder: 'Your OAuth client secret',
       required: false,
       description: 'Your Podium Developer App Client Secret for automatic token refresh.'
     }
   ],
-  run: async ({ config, submission, form, onConfigUpdate }: RunArgs) => {
+  run: async ({ config, submission, form, onConfigUpdate, withLatestConfig }: RunArgs) => {
     if (!config?.apiToken || !config?.locationUid) {
-      return { skipped: true, reason: 'Missing Podium API token or location UID' }
-    }
-
-    let token = config.apiToken.trim().replace(/^Bearer\s+/i, '')
-    let authToken = `Bearer ${token}`
-
-    const headers = {
-      Authorization: authToken,
-      Accept: 'application/json',
-      'Content-Type': 'application/json'
+      return skipDelivery('Missing Podium API token or location UID')
     }
 
     const payload = buildPodiumContactPayload(config, submission, form)
     if (!payload) {
-      return { skipped: true, reason: 'Submission has neither email nor phone number' }
+      return skipDelivery('Submission has neither email nor phone number')
     }
 
-    const endpointUrl = 'https://api.podium.com/v4/contacts'
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-    let res: any
-    let tagsAppliedOnCreate = Boolean(payload.tags?.length)
+    let token = cleanToken(config.apiToken)
+    let result: Awaited<ReturnType<typeof createContact>>
 
     try {
-      res = await got.post(endpointUrl, {
-        headers,
-        json: payload,
-        responseType: 'json',
-        timeout: 15000,
-        retry: 0
-      })
+      result = await createContact(token, payload)
     } catch (err: any) {
-      // If Podium returns 400 (e.g. invalid tag/attribute) or 500, retry with a clean payload without tags or attributes
-      if (
-        (err?.response?.statusCode === 400 || err?.response?.statusCode === 500) &&
-        (payload.tags?.length || payload.attributes?.length)
-      ) {
-        try {
-          const fallbackPayload: PodiumContactPayload = {
-            name: payload.name,
-            locations: payload.locations,
-            contactStatus: payload.contactStatus
-          }
-          if (payload.email) fallbackPayload.email = payload.email
-          if (payload.phoneNumber) fallbackPayload.phoneNumber = payload.phoneNumber
-
-          res = await got.post(endpointUrl, {
-            headers,
-            json: fallbackPayload,
-            responseType: 'json',
-            timeout: 15000,
-            retry: 0
-          })
-          tagsAppliedOnCreate = false
-        } catch {
-          // If fallback fails, continue to normal error handling
-        }
-      }
-
-      // If token expired (401) and we have refresh credentials, auto-refresh and retry once
-      if (
-        !res &&
-        err?.response?.statusCode === 401 &&
-        config.refreshToken?.trim() &&
-        config.clientId?.trim() &&
-        config.clientSecret?.trim()
-      ) {
-        const clientId = config.clientId.trim()
-        const clientSecret = config.clientSecret.trim()
-        const refreshToken = config.refreshToken.trim()
-
-        try {
-          let refreshRes: any
-          try {
-            // Standard OAuth 2.0 uses application/x-www-form-urlencoded
-            refreshRes = await got.post('https://api.podium.com/oauth/token', {
-              form: {
-                grant_type: 'refresh_token',
-                client_id: clientId,
-                client_secret: clientSecret,
-                refresh_token: refreshToken
-              },
-              responseType: 'json',
-              timeout: 10000
-            })
-          } catch (formErr: any) {
-            // Fallback to json if form-urlencoded fails
-            refreshRes = await got.post('https://api.podium.com/oauth/token', {
-              json: {
-                grant_type: 'refresh_token',
-                client_id: clientId,
-                client_secret: clientSecret,
-                refresh_token: refreshToken
-              },
-              responseType: 'json',
-              timeout: 10000
-            })
-          }
-
-          if (refreshRes?.body?.access_token) {
-            token = String(refreshRes.body.access_token)
-              .trim()
-              .replace(/^Bearer\s+/i, '')
-            config.apiToken = token
-            const tokenUpdates: Record<string, any> = { apiToken: config.apiToken }
-            if (refreshRes.body.refresh_token) {
-              config.refreshToken = String(refreshRes.body.refresh_token).trim()
-              tokenUpdates.refreshToken = config.refreshToken
-            }
-
-            if (onConfigUpdate) {
-              await onConfigUpdate(tokenUpdates)
-            }
-
-            authToken = `Bearer ${token}`
-            res = await got.post(endpointUrl, {
-              headers: {
-                Authorization: authToken,
-                Accept: 'application/json',
-                'Content-Type': 'application/json'
-              },
-              json: payload,
-              responseType: 'json',
-              timeout: 15000
-            })
-          }
-        } catch (refreshErr: any) {
-          const detail =
-            refreshErr?.response?.body?.message ||
-            refreshErr?.response?.body?.error_description ||
-            refreshErr?.message ||
-            'unknown error'
-          err.message = `Podium access token expired and auto-refresh failed (${detail}). Please verify OAuth Refresh Token credentials in integration settings.`
-          err.diagnosticUrl = endpointUrl
-          err.diagnosticMethod = 'POST'
-          err.diagnosticPayload = payload
-          throw err
-        }
-      } else if (!res) {
-        if (err?.response?.statusCode === 401) {
-          err.message =
-            'Podium API access token has expired (401 Unauthorized). Please update the access token in integration settings, or configure OAuth Client ID, Secret, and Refresh Token for automatic token renewal.'
-        }
-        err.diagnosticUrl = endpointUrl
-        err.diagnosticMethod = 'POST'
-        err.diagnosticPayload = payload
+      if (err?.response?.statusCode !== 401) {
         throw err
       }
+
+      if (!canRefresh(config)) {
+        err.message =
+          'Podium API access token has expired (401 Unauthorized). Please update the access token in integration settings, or configure OAuth Client ID, Secret, and Refresh Token for automatic token renewal.'
+        throw err
+      }
+
+      const refresh = async (latest: PodiumConfig) => {
+        const latestToken = cleanToken(latest.apiToken || '')
+
+        // Another submission refreshed the shared token while this one was waiting.
+        if (latestToken && latestToken !== token) {
+          return latestToken
+        }
+
+        const updates = await requestNewToken(latest)
+        await onConfigUpdate?.(updates)
+        return updates.apiToken
+      }
+
+      try {
+        token = withLatestConfig ? await withLatestConfig(refresh) : await refresh(config)
+      } catch (refreshErr: any) {
+        const detail =
+          refreshErr?.response?.body?.message ||
+          refreshErr?.response?.body?.error_description ||
+          refreshErr?.message ||
+          'unknown error'
+        err.message = `Podium access token expired and auto-refresh failed (${detail}). Please verify OAuth Refresh Token credentials in integration settings.`
+        throw err
+      }
+
+      result = await createContact(token, payload)
     }
 
-    // Only attempt separate tagging if valid UUID tags were configured and not already applied on create
-    const contactUid =
-      res?.body?.data?.uid || res?.body?.uid || payload.email || payload.phoneNumber
-    const rawTags = [config.customTag, config.customTags].filter(Boolean).join(',')
-    if (res && !tagsAppliedOnCreate && rawTags.trim() && contactUid) {
-      const parsedTags = Array.from(
-        new Set(
-          rawTags
-            .split(/[\s,]+/)
-            .map(t => t.trim())
-            .filter(t => uuidRegex.test(t))
-        )
-      )
-      for (const tagUid of parsedTags) {
-        const tagEndpoint = `https://api.podium.com/v4/contacts/${encodeURIComponent(contactUid)}/tags/${encodeURIComponent(tagUid)}`
+    const { response, tagsApplied } = result
+
+    if (!tagsApplied && payload.tags?.length) {
+      const body = response.responseBody as any
+      const contactUid =
+        body?.data?.uid || body?.uid || payload.email || (payload.phoneNumber as string)
+
+      for (const tagUid of payload.tags) {
         try {
-          await got.post(tagEndpoint, {
-            headers: {
-              Authorization: authToken,
-              Accept: 'application/json'
-            },
-            responseType: 'json',
-            timeout: 10000
-          })
+          await got.post(
+            `${CONTACTS_URL}/${encodeURIComponent(contactUid)}/tags/${encodeURIComponent(tagUid)}`,
+            {
+              headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+              responseType: 'json',
+              timeout: 10000
+            }
+          )
         } catch {
           // Tagging errors (e.g. tag doesn't exist in Podium) are non-fatal
         }
       }
     }
 
-    return {
-      endpointUrl,
-      requestMethod: 'POST',
-      requestPayload: payload,
-      responseStatus: res?.statusCode || 202,
-      responseBody: res?.body
-    }
+    return response
   }
 }

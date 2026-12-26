@@ -30,11 +30,14 @@ export interface RecordAttemptOptions {
   errorMessage?: string
   attempts: number
   status: IntegrationDeliveryStatusEnum
+  /** False while the queue will still retry this submission. Defaults to true. */
+  isFinalAttempt?: boolean
   form?: FormModel | null
   integration?: IntegrationModel | null
 }
 
 const ALERT_THROTTLE_HOURS = 6
+const BROKEN_AFTER_FAILED_SUBMISSIONS = 3
 
 @Injectable()
 export class IntegrationDeliveryService {
@@ -67,6 +70,7 @@ export class IntegrationDeliveryService {
       errorMessage,
       attempts = 1,
       status,
+      isFinalAttempt = true,
       form,
       integration
     } = options
@@ -75,7 +79,8 @@ export class IntegrationDeliveryService {
 
     if (status === IntegrationDeliveryStatusEnum.SUCCESS) {
       await this.integrationModel.updateOne(
-        { _id: integrationId },
+        // A delivery that was already in progress must not switch a disabled integration back on.
+        { _id: integrationId, status: { $ne: IntegrationStatusEnum.DISABLED } },
         {
           $set: {
             consecutiveFailures: 0,
@@ -87,7 +92,9 @@ export class IntegrationDeliveryService {
       const updated = await this.integrationModel.findByIdAndUpdate(
         integrationId,
         {
-          $inc: { consecutiveFailures: 1 },
+          // Count failed submissions, not failed attempts. Otherwise the retries of a single bad
+          // submission would be enough to break the integration for everyone.
+          $inc: { consecutiveFailures: isFinalAttempt ? 1 : 0 },
           $set: {
             lastFailureAt: new Date(),
             lastErrorMessage: errorMessage
@@ -96,10 +103,10 @@ export class IntegrationDeliveryService {
         { new: true }
       )
 
-      const consecutive = updated?.consecutiveFailures ?? attempts
-      if (consecutive >= 3) {
+      const consecutive = updated?.consecutiveFailures ?? 0
+      if (isFinalAttempt && consecutive >= BROKEN_AFTER_FAILED_SUBMISSIONS) {
         await this.integrationModel.updateOne(
-          { _id: integrationId },
+          { _id: integrationId, status: { $ne: IntegrationStatusEnum.DISABLED } },
           { $set: { status: IntegrationStatusEnum.BROKEN } }
         )
 

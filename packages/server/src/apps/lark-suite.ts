@@ -1,7 +1,5 @@
-import got from 'got'
-
 import { FormModel, SubmissionModel } from '@model'
-import { assertSafeOutboundRequest } from '@utils'
+import { assertSafeOutboundRequest, sendIntegrationRequest, skipDelivery } from '@utils'
 
 export interface LarkSuiteConfig {
   webhookUrl: string
@@ -30,7 +28,7 @@ export default {
     }
   ],
   run: async ({ config, submission, form }: RunArgs) => {
-    if (!config?.webhookUrl) return
+    if (!config?.webhookUrl) return skipDelivery('Missing Lark Suite webhook URL')
 
     const { lookup, url } = await assertSafeOutboundRequest(config.webhookUrl)
 
@@ -65,11 +63,11 @@ export default {
       }
     }
 
-    await got.post(url.toString(), {
+    return sendIntegrationRequest({
+      url: url.toString(),
       lookup,
       json: payload,
-      timeout: 10000,
-      retry: 1
+      timeout: 10_000
     })
   }
 }

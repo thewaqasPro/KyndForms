@@ -1,8 +1,8 @@
 import { FieldKindEnum } from '@kyndform/shared-types-enums'
-import got from 'got'
 
 import { helper } from '@kyndform/utils'
 import { FormModel, SubmissionModel } from '@model'
+import { sendIntegrationRequest, skipDelivery } from '@utils'
 
 export interface HubspotConfig {
   accessToken: string
@@ -31,7 +31,7 @@ export default {
     }
   ],
   run: async ({ config, submission }: RunArgs) => {
-    if (!config?.accessToken) return
+    if (!config?.accessToken) return skipDelivery('Missing HubSpot access token')
 
     let email = ''
     let firstname = ''
@@ -54,7 +54,7 @@ export default {
       }
     }
 
-    if (!email) return
+    if (!email) return skipDelivery('Submission does not contain a valid email address')
 
     const properties: Record<string, string> = {
       email,
@@ -64,16 +64,26 @@ export default {
       ...(company ? { company } : {})
     }
 
-    await got.post('https://api.hubapi.com/crm/v3/objects/contacts', {
-      headers: {
-        Authorization: `Bearer ${config.accessToken}`,
-        'Content-Type': 'application/json'
-      },
-      json: {
-        properties
-      },
-      timeout: 15000,
-      retry: 1
+    const url = 'https://api.hubapi.com/crm/v3/objects/contacts'
+    const headers = {
+      Authorization: `Bearer ${config.accessToken}`,
+      'Content-Type': 'application/json'
+    }
+
+    try {
+      return await sendIntegrationRequest({ url, headers, json: { properties } })
+    } catch (err: any) {
+      // 409 means the contact already exists, so update it instead of failing the delivery.
+      if (err?.response?.statusCode !== 409) {
+        throw err
+      }
+    }
+
+    return sendIntegrationRequest({
+      method: 'patch',
+      url: `${url}/${encodeURIComponent(email)}?idProperty=email`,
+      headers,
+      json: { properties }
     })
   }
 }

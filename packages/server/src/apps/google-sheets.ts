@@ -1,6 +1,7 @@
 import { google } from 'googleapis'
 
 import { FormModel, SubmissionModel } from '@model'
+import { skipDelivery } from '@utils'
 
 export interface GoogleSheetsConfig {
   spreadsheetId: string
@@ -55,6 +56,10 @@ export default {
 
   // Execution handler called automatically upon form submission
   run: async ({ config, submission, form }: RunArgs) => {
+    if (!config?.spreadsheetId || !config?.clientEmail || !config?.privateKey) {
+      return skipDelivery('Missing Google Sheets spreadsheet ID or service account credentials')
+    }
+
     const auth = new google.auth.JWT({
       email: config.clientEmail,
       key: config.privateKey.replace(/\\n/g, '\n'),
@@ -75,7 +80,7 @@ export default {
     // Append submission ID and submission date
     const rowData = [submission.id, new Date().toISOString(), ...rowValues]
 
-    await sheets.spreadsheets.values.append({
+    const res = await sheets.spreadsheets.values.append({
       spreadsheetId: config.spreadsheetId,
       range: `${sheetName}!A:A`,
       valueInputOption: 'USER_ENTERED',
@@ -83,5 +88,13 @@ export default {
         values: [rowData]
       }
     })
+
+    return {
+      endpointUrl: `https://sheets.googleapis.com/v4/spreadsheets/${config.spreadsheetId}`,
+      requestMethod: 'POST',
+      requestPayload: { values: [rowData] },
+      responseStatus: res.status,
+      responseBody: res.data
+    }
   }
 }

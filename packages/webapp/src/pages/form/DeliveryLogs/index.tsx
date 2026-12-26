@@ -67,7 +67,7 @@ export default function FormLogs() {
   const [total, setTotal] = useState(0)
   const [selectedLog, setSelectedLog] = useState<DeliveryLogItem | null>(null)
   const [activeTab, setActiveTab] = useState<'request' | 'response' | 'details'>('request')
-  const [filter, setFilter] = useState<'all' | 'success' | 'failed' | 'skipped'>('all')
+  const [filter, setFilter] = useState<'all' | 'success' | 'failed' | 'paused' | 'skipped'>('all')
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   async function fetchLogs(append = false) {
@@ -154,10 +154,8 @@ export default function FormLogs() {
 
   const successCount = useMemo(() => logs.filter(l => l.status === 'success').length, [logs])
   const skippedCount = useMemo(() => logs.filter(l => l.status === 'skipped').length, [logs])
-  const failedCount = useMemo(
-    () => logs.filter(l => l.status !== 'success' && l.status !== 'skipped').length,
-    [logs]
-  )
+  const pausedCount = useMemo(() => logs.filter(l => l.status === 'paused').length, [logs])
+  const failedCount = useMemo(() => logs.filter(l => l.status === 'failed').length, [logs])
 
   const resolvedSubmissions = useMemo(() => {
     const map = new Map<string, { resolvedAt: string; attempt: number }>()
@@ -173,11 +171,7 @@ export default function FormLogs() {
   }, [logs])
 
   const filteredLogs = useMemo(() => {
-    if (filter === 'success') return logs.filter(l => l.status === 'success')
-    if (filter === 'skipped') return logs.filter(l => l.status === 'skipped')
-    if (filter === 'failed')
-      return logs.filter(l => l.status !== 'success' && l.status !== 'skipped')
-    return logs
+    return filter === 'all' ? logs : logs.filter(l => l.status === filter)
   }, [logs, filter])
 
   return (
@@ -271,6 +265,21 @@ export default function FormLogs() {
                   <span className="inline-block h-2 w-2 rounded-full bg-rose-500" />
                   Failed ({failedCount})
                 </button>
+                {pausedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setFilter('paused')}
+                    className={cn(
+                      'flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors',
+                      filter === 'paused'
+                        ? 'bg-foreground text-primary shadow-sm'
+                        : 'text-secondary hover:text-primary'
+                    )}
+                  >
+                    <span className="inline-block h-2 w-2 rounded-full bg-amber-500" />
+                    Paused ({pausedCount})
+                  </button>
+                )}
                 {skippedCount > 0 && (
                   <button
                     type="button"
@@ -309,6 +318,7 @@ export default function FormLogs() {
                   {filteredLogs.map(log => {
                     const isSuccess = log.status === 'success'
                     const isSkipped = log.status === 'skipped'
+                    const isPaused = log.status === 'paused'
                     const isRetrying = retryingId === log.id
                     const isSelected = selectedLog?.id === log.id
 
@@ -316,7 +326,6 @@ export default function FormLogs() {
                     const resolution = resolvedSubmissions.get(submissionKey)
                     const isResolvedByLaterAttempt =
                       !isSuccess &&
-                      !isSkipped &&
                       resolution &&
                       new Date(resolution.resolvedAt).getTime() > new Date(log.createdAt).getTime()
 
@@ -352,6 +361,13 @@ export default function FormLogs() {
                               <IconCheck className="h-3 w-3" />
                               Delivered {log.responseStatus ? `(${log.responseStatus})` : ''}
                             </span>
+                          ) : isPaused && !isResolvedByLaterAttempt ? (
+                            <Tooltip label={log.errorMessage || 'Integration is paused'}>
+                              <span className="inline-flex cursor-help items-center gap-1.5 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 dark:bg-amber-950/50 dark:text-amber-400">
+                                <IconClock className="h-3 w-3" />
+                                Paused
+                              </span>
+                            </Tooltip>
                           ) : isSkipped ? (
                             <Tooltip
                               label={
@@ -368,10 +384,11 @@ export default function FormLogs() {
                             <div className="flex flex-col items-start gap-0.5">
                               <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 opacity-60 dark:bg-rose-950/50 dark:text-rose-400">
                                 <IconAlertCircle className="h-3 w-3" />
-                                Failed {log.responseStatus ? `(${log.responseStatus})` : ''}
+                                {isPaused ? 'Paused' : 'Failed'}{' '}
+                                {log.responseStatus ? `(${log.responseStatus})` : ''}
                               </span>
                               <span className="text-secondary text-[10px]">
-                                Resolved on attempt #{resolution.attempt}
+                                Delivered on attempt #{resolution.attempt}
                               </span>
                             </div>
                           ) : (
@@ -385,7 +402,7 @@ export default function FormLogs() {
                           {log.executionDurationMs != null ? `${log.executionDurationMs}ms` : '-'}
                         </td>
                         <td className="text-secondary whitespace-nowrap px-4 py-3 text-xs">
-                          #{log.attempts || 1}
+                          {log.attempts ? `#${log.attempts}` : '-'}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-right">
                           <div className="flex items-center justify-end gap-1.5">
@@ -399,7 +416,7 @@ export default function FormLogs() {
                             >
                               {isSelected ? 'Close' : 'Details'}
                             </Button.Ghost>
-                            {!isSuccess && !isSkipped && !isResolvedByLaterAttempt && (
+                            {!isSuccess && !isResolvedByLaterAttempt && (
                               <Button.Ghost
                                 size="sm"
                                 loading={isRetrying}
@@ -451,14 +468,18 @@ export default function FormLogs() {
                         ? 'green'
                         : selectedLog.status === 'skipped'
                           ? 'zinc'
-                          : 'red'
+                          : selectedLog.status === 'paused'
+                            ? 'amber'
+                            : 'red'
                     }
                   >
                     {selectedLog.status === 'success'
                       ? 'Delivered'
                       : selectedLog.status === 'skipped'
                         ? 'Skipped'
-                        : 'Failed'}
+                        : selectedLog.status === 'paused'
+                          ? 'Paused'
+                          : 'Failed'}
                   </Badge>
                 </div>
                 <p className="text-secondary text-xs">
@@ -560,7 +581,7 @@ export default function FormLogs() {
                   {selectedLog.errorMessage && (
                     <div className="space-y-1">
                       <span className="text-secondary font-semibold uppercase">
-                        {selectedLog.status === 'skipped' ? 'Skip Reason' : 'Error Message'}
+                        {selectedLog.status === 'failed' ? 'Error Message' : 'Reason'}
                       </span>
                       <div className="rounded-lg border border-rose-200 bg-rose-50/50 p-3 font-mono text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300">
                         {selectedLog.errorMessage}
@@ -592,7 +613,7 @@ export default function FormLogs() {
                     </div>
                   </div>
 
-                  {selectedLog.status !== 'success' && selectedLog.status !== 'skipped' && (
+                  {selectedLog.status !== 'success' && (
                     <div className="pt-2">
                       <Button
                         size="sm"

@@ -8,7 +8,7 @@ import {
   IconTrash
 } from '@tabler/icons-react'
 import { useRequest } from 'ahooks'
-import { FC, useEffect, useMemo, useState } from 'react'
+import { FC, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getIntegrationDescription, getIntegrationSetting } from './utils'
@@ -57,27 +57,16 @@ const SettingsForm: FC<IntegrationSettingsProps> = ({ app, onValuesChange }) => 
   )
 
   const hasWorkspaceConnection = useMemo(() => {
-    return Boolean(
-      workspaceIntegration?.config?.apiToken || workspaceIntegration?.config?.locationUid
-    )
+    return Boolean(workspaceIntegration?.config?.apiToken)
   }, [workspaceIntegration])
 
   const [useGlobalConnection, setUseGlobalConnection] = useState<boolean>(() => {
     if (typeof app.integration?.config?.useGlobalConnection === 'boolean') {
       return app.integration.config.useGlobalConnection
     }
-    return true
+    // Matches the server: a form that already holds its own token keeps using it.
+    return !app.integration?.config?.apiToken
   })
-
-  // Synchronize when workspace connection loads
-  useEffect(() => {
-    if (
-      hasWorkspaceConnection &&
-      typeof app.integration?.config?.useGlobalConnection !== 'boolean'
-    ) {
-      setUseGlobalConnection(true)
-    }
-  }, [hasWorkspaceConnection, app.integration?.config?.useGlobalConnection])
 
   const [saveToWorkspace, setSaveToWorkspace] = useState(false)
 
@@ -297,7 +286,7 @@ const SettingsForm: FC<IntegrationSettingsProps> = ({ app, onValuesChange }) => 
                 placeholder={
                   workspaceIntegration?.config?.locationUid
                     ? `Default: ${workspaceIntegration.config.locationUid}`
-                    : 'e.g. 0f732703-b9a1-5dc4-a05d-387669bdc574'
+                    : 'e.g. 00000000-0000-0000-0000-000000000000'
                 }
               />
             </Form.Item>

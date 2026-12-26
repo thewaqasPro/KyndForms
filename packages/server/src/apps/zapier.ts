@@ -1,7 +1,7 @@
 import got from 'got'
 
 import { FormModel, SubmissionModel } from '@model'
-import { assertSafeOutboundRequest } from '@utils'
+import { assertSafeOutboundRequest, skipDelivery } from '@utils'
 
 export interface ZapierConfig {
   webhookUrl: string
@@ -29,7 +29,7 @@ export default {
     }
   ],
   run: async ({ config, submission, form }: RunArgs) => {
-    if (!config?.webhookUrl) return
+    if (!config?.webhookUrl) return skipDelivery('Missing Zapier webhook URL')
 
     const { lookup, url } = await assertSafeOutboundRequest(config.webhookUrl)
 
@@ -65,6 +65,7 @@ export default {
         endpointUrl: config.webhookUrl,
         requestMethod: 'POST',
         requestPayload: payload,
+        responseStatus: res?.statusCode,
         responseBody: res?.body
       }
     } catch (err: any) {

@@ -68,7 +68,7 @@ function testPodiumPayloadBuilder() {
 
   const config = {
     apiToken: 'test_token_123',
-    locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574',
+    locationUid: '11111111-2222-4333-8444-555555555555',
     customTag: 'KyndFrom Diamond Quiz'
   }
 
@@ -77,7 +77,7 @@ function testPodiumPayloadBuilder() {
   assert.strictEqual(payload.name, 'Alice Smith')
   assert.strictEqual(payload.email, 'alice@example.com')
   assert.strictEqual(payload.phoneNumber, '+15551234567')
-  assert.deepStrictEqual(payload.locations, ['0f732703-b9a1-5dc4-a05d-387669bdc574'])
+  assert.deepStrictEqual(payload.locations, ['11111111-2222-4333-8444-555555555555'])
   assert.strictEqual(payload.contactStatus?.name, 'New Lead')
   assert.ok(Array.isArray(payload.attributes) && payload.attributes.length > 0)
   assert.ok(
@@ -102,19 +102,19 @@ function testUnmappedAttributesOmittedFromPayload() {
         kind: FieldKindEnum.PHONE_NUMBER,
         title:
           'Just enter your phone number and we’ll send you a Diamond Gift Card for up to $2000* off!',
-        value: '+17785945459'
+        value: '+16045550123'
       }
     ]
   } as any
 
   const config = {
     apiToken: 'test_token_123',
-    locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574'
+    locationUid: '11111111-2222-4333-8444-555555555555'
   }
 
   const payload = buildPodiumContactPayload(config, mockSubmission, {} as any)
   assert.ok(payload)
-  assert.strictEqual(payload.phoneNumber, '+17785945459')
+  assert.strictEqual(payload.phoneNumber, '+16045550123')
   // Attributes without a Podium custom attribute UUID must NOT be sent to avoid 400 Bad Request
   assert.strictEqual(payload.attributes, undefined)
 }
@@ -130,20 +130,20 @@ function testFirstNameFromIntroQuestion() {
       {
         kind: FieldKindEnum.EMAIL,
         title: 'Email Address',
-        value: 'rubeljeweler@gmail.com'
+        value: 'gary@example.com'
       }
     ]
   } as any
 
   const config = {
     apiToken: 'test_token',
-    locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574'
+    locationUid: '11111111-2222-4333-8444-555555555555'
   }
 
   const payload = buildPodiumContactPayload(config, mockSubmission, {} as any)
   assert.ok(payload)
   assert.strictEqual(payload.name, 'Gary')
-  assert.strictEqual(payload.email, 'rubeljeweler@gmail.com')
+  assert.strictEqual(payload.email, 'gary@example.com')
 }
 
 function testCustomDefaultLeadName() {
@@ -152,14 +152,14 @@ function testCustomDefaultLeadName() {
       {
         kind: FieldKindEnum.PHONE_NUMBER,
         title: 'Phone',
-        value: '+17785945459'
+        value: '+16045550123'
       }
     ]
   } as any
 
   const config = {
     apiToken: 'test_token',
-    locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574',
+    locationUid: '11111111-2222-4333-8444-555555555555',
     defaultLeadName: 'Diamond Quiz Lead'
   }
 
@@ -176,14 +176,14 @@ function testFormNameFallbackWhenDefaultLeadNameOmitted() {
       {
         kind: FieldKindEnum.PHONE_NUMBER,
         title: 'Phone',
-        value: '+17785945459'
+        value: '+16045550123'
       }
     ]
   } as any
 
   const config = {
     apiToken: 'test_token',
-    locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574'
+    locationUid: '11111111-2222-4333-8444-555555555555'
   }
 
   const payload = buildPodiumContactPayload(config, mockSubmission, {
@@ -206,7 +206,7 @@ function testMultipleTagUidsParsing() {
 
   const config = {
     apiToken: 'test_token',
-    locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574',
+    locationUid: '11111111-2222-4333-8444-555555555555',
     customTag: 'b3f27f05-992a-4bc4-9d41-0b5cbe83072f, c4d92102-1234-5678-9abc-def012345678'
   }
 
@@ -236,7 +236,7 @@ function testCustomAttributeMapping() {
 
   const config = {
     apiToken: 'test_token',
-    locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574',
+    locationUid: '11111111-2222-4333-8444-555555555555',
     attributeMappings: {
       'Style Preference': 'c7b5a830-6712-4217-91a3-2c1b48e23f11'
     }
@@ -268,7 +268,7 @@ function testFallbackNameWhenMissing() {
   const mockForm = { name: 'Contact Form' } as any
   const config = {
     apiToken: 'test_token',
-    locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574'
+    locationUid: '11111111-2222-4333-8444-555555555555'
   }
 
   const payload = buildPodiumContactPayload(config, mockSubmission, mockForm)
@@ -296,7 +296,7 @@ function testInternationalPhoneNotForcedToUS() {
 
   const config = {
     apiToken: 'test_token',
-    locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574'
+    locationUid: '11111111-2222-4333-8444-555555555555'
   }
 
   const payload = buildPodiumContactPayload(config, mockSubmission, {} as any)
@@ -313,7 +313,7 @@ async function testSkippedAndNoDuplicateTaggingAndRefreshCallback() {
     const skippedRes: any = await podium.run({
       config: {
         apiToken: 'test_token',
-        locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574'
+        locationUid: '11111111-2222-4333-8444-555555555555'
       },
       submission: {
         answers: [{ kind: FieldKindEnum.SHORT_TEXT, title: 'Note', value: 'Hi' }]
@@ -331,7 +331,7 @@ async function testSkippedAndNoDuplicateTaggingAndRefreshCallback() {
     await podium.run({
       config: {
         apiToken: 'test_token',
-        locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574',
+        locationUid: '11111111-2222-4333-8444-555555555555',
         customTag: 'b3f27f05-992a-4bc4-9d41-0b5cbe83072f'
       },
       submission: {
@@ -365,7 +365,7 @@ async function testSkippedAndNoDuplicateTaggingAndRefreshCallback() {
     await podium.run({
       config: {
         apiToken: 'expired_token',
-        locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574',
+        locationUid: '11111111-2222-4333-8444-555555555555',
         refreshToken: 'old_refresh',
         clientId: 'cid',
         clientSecret: 'csec'

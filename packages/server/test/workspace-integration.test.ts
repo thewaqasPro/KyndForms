@@ -1,27 +1,20 @@
 import * as assert from 'assert'
 
+import { resolveIntegrationConfig } from '../src/utils/integration-config'
+
 import './polyfill-node26'
 
 function mergeEffectiveConfig(
   formConfig: Record<string, any>,
   workspaceConfig: Record<string, any>
 ): Record<string, any> {
-  const isGlobalEnabled =
-    formConfig.useGlobalConnection !== false && Object.keys(workspaceConfig).length > 0
-  if (!isGlobalEnabled) return formConfig
-  const merged = { ...workspaceConfig }
-  for (const [k, v] of Object.entries(formConfig)) {
-    if (v !== undefined && v !== null && (typeof v !== 'string' || v.trim() !== '')) {
-      merged[k] = v
-    }
-  }
-  return merged
+  return resolveIntegrationConfig(formConfig, workspaceConfig).config
 }
 
 function testWorkspaceConfigInheritance() {
   const workspaceConfig = {
     apiToken: 'ws_token_123',
-    locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574',
+    locationUid: '11111111-2222-4333-8444-555555555555',
     clientId: 'ws_client_id',
     clientSecret: 'ws_secret',
     refreshToken: 'ws_refresh_token'
@@ -35,7 +28,7 @@ function testWorkspaceConfigInheritance() {
   const effective = mergeEffectiveConfig(formConfig, workspaceConfig)
 
   assert.strictEqual(effective.apiToken, 'ws_token_123')
-  assert.strictEqual(effective.locationUid, '0f732703-b9a1-5dc4-a05d-387669bdc574')
+  assert.strictEqual(effective.locationUid, '11111111-2222-4333-8444-555555555555')
   assert.strictEqual(effective.clientId, 'ws_client_id')
   assert.strictEqual(effective.clientSecret, 'ws_secret')
   assert.strictEqual(effective.refreshToken, 'ws_refresh_token')
@@ -46,7 +39,7 @@ function testWorkspaceConfigInheritance() {
 function testFormLocationOverrideTakesPrecedence() {
   const workspaceConfig = {
     apiToken: 'ws_token_123',
-    locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574'
+    locationUid: '11111111-2222-4333-8444-555555555555'
   }
 
   const formConfig = {
@@ -64,7 +57,7 @@ function testFormLocationOverrideTakesPrecedence() {
 function testBlankStringDoesNotOverrideWorkspaceValue() {
   const workspaceConfig = {
     apiToken: 'ws_token_123',
-    locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574'
+    locationUid: '11111111-2222-4333-8444-555555555555'
   }
 
   const formConfig = {
@@ -75,7 +68,7 @@ function testBlankStringDoesNotOverrideWorkspaceValue() {
 
   const effective = mergeEffectiveConfig(formConfig, workspaceConfig)
 
-  assert.strictEqual(effective.locationUid, '0f732703-b9a1-5dc4-a05d-387669bdc574')
+  assert.strictEqual(effective.locationUid, '11111111-2222-4333-8444-555555555555')
   assert.strictEqual(effective.apiToken, 'ws_token_123')
   assert.strictEqual(effective.defaultLeadName, 'Quiz Lead')
 }
@@ -83,7 +76,7 @@ function testBlankStringDoesNotOverrideWorkspaceValue() {
 function testDisabledGlobalConnectionIgnoresWorkspace() {
   const workspaceConfig = {
     apiToken: 'ws_token_123',
-    locationUid: '0f732703-b9a1-5dc4-a05d-387669bdc574'
+    locationUid: '11111111-2222-4333-8444-555555555555'
   }
 
   const formConfig = {
@@ -98,39 +91,30 @@ function testDisabledGlobalConnectionIgnoresWorkspace() {
   assert.strictEqual(effective.locationUid, 'standalone_location_789')
 }
 
-async function testTokenRefreshUpdatesWorkspaceAndForm() {
-  const formStore: Record<string, any> = {
-    apiToken: 'old_access_token',
-    refreshToken: 'old_refresh_token'
-  }
+function testStaleFormTokenDoesNotShadowWorkspace() {
+  const { config, credentialSource } = resolveIntegrationConfig(
+    { useGlobalConnection: true, apiToken: 'stale', refreshToken: 'stale', customTag: 'tag' },
+    { apiToken: 'ws_token', refreshToken: 'ws_refresh', locationUid: 'loc' }
+  )
 
-  const workspaceStore: Record<string, any> = {
-    apiToken: 'old_access_token',
-    refreshToken: 'old_refresh_token'
-  }
-
-  const isGlobalEnabled = true
-
-  const onConfigUpdate = async (updates: Record<string, any>) => {
-    for (const [key, val] of Object.entries(updates)) {
-      formStore[key] = val
-    }
-    if (isGlobalEnabled) {
-      for (const [key, val] of Object.entries(updates)) {
-        workspaceStore[key] = val
-      }
-    }
-  }
-
-  await onConfigUpdate({
-    apiToken: 'new_fresh_token',
-    refreshToken: 'new_fresh_refresh_token'
+  assert.strictEqual(credentialSource, 'workspace')
+  assert.deepStrictEqual(config, {
+    useGlobalConnection: true,
+    apiToken: 'ws_token',
+    refreshToken: 'ws_refresh',
+    locationUid: 'loc',
+    customTag: 'tag'
   })
+}
 
-  assert.strictEqual(formStore.apiToken, 'new_fresh_token')
-  assert.strictEqual(formStore.refreshToken, 'new_fresh_refresh_token')
-  assert.strictEqual(workspaceStore.apiToken, 'new_fresh_token')
-  assert.strictEqual(workspaceStore.refreshToken, 'new_fresh_refresh_token')
+function testLegacyFormWithOwnTokenStaysStandalone() {
+  const { config, credentialSource } = resolveIntegrationConfig(
+    { apiToken: 'own', locationUid: 'own_loc' },
+    { apiToken: 'ws_token', refreshToken: 'ws_refresh', locationUid: 'loc' }
+  )
+
+  assert.strictEqual(credentialSource, 'form')
+  assert.deepStrictEqual(config, { apiToken: 'own', locationUid: 'own_loc' })
 }
 
 async function run() {
@@ -138,7 +122,8 @@ async function run() {
   testFormLocationOverrideTakesPrecedence()
   testBlankStringDoesNotOverrideWorkspaceValue()
   testDisabledGlobalConnectionIgnoresWorkspace()
-  await testTokenRefreshUpdatesWorkspaceAndForm()
+  testStaleFormTokenDoesNotShadowWorkspace()
+  testLegacyFormWithOwnTokenStaysStandalone()
   console.log('workspace-integration tests passed!')
 }
 

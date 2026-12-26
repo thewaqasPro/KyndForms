@@ -465,8 +465,8 @@ export class HeadlessFormController {
         throw new BadRequestException('Captcha token is required')
       }
       await this.endpointService.antiBotCheck(CaptchaKindEnum.GOOGLE_RECAPTCHA, {
-        captchaToken
-      } as any)
+        recaptchaToken: captchaToken
+      })
     }
 
     // Process Answers & Hidden Fields
@@ -686,7 +686,7 @@ export class HeadlessFormController {
     this.formReportService.addQueue(form.id)
 
     // Integration Queue (Email notifications, Webhooks, Zapier, Slack, etc.)
-    this.integrationService.addQueue(form, submissionId)
+    this.integrationService.addQueue(form, submissionId, category)
 
     // Response formatting
     if (isJson) {
