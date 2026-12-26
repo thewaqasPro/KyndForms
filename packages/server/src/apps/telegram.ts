@@ -19,11 +19,9 @@ function escapeTelegramHtml(str: string): string {
 
 function stripHtml(html: string): string {
   return html
-    .replace(
-      /<li>[\s\S]*?<h3>([\s\S]*?)<\/h3>[\s\S]*?<p>([\s\S]*?)<\/p>[\s\S]*?<\/li>/gi,
-      '• <b>$1</b>: $2\n'
-    )
+    .replace(/\s*<\/td>\s*<td[^>]*>\s*/gi, ': ')
     .replace(/<[^>]+>/g, '')
+    .replace(/\s*\n\s*/g, '\n')
     .trim()
 }
 

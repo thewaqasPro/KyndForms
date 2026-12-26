@@ -2,12 +2,31 @@
 title: Novo envio recebido em {formName}
 ---
 
-<p>Você recebeu um novo envio de formulário. Confira os dados:</p>
+<div style="background-color: #f8fafc; padding: 8px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; line-height: 1.4; color: #0f172a;">
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width: 640px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0;">
+    <!-- Header -->
+    <tr>
+      <td style="padding: 12px 20px 10px 20px; border-bottom: 1px solid #e2e8f0;">
+        {logoBlock}
+        <h1 style="margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; line-height: 1.3;">{formName}</h1>
+        <p style="margin: 2px 0 0 0; font-size: 12px; color: #64748b;">{workspaceName} &bull; {submissionDate} &bull; <a href="{link}" target="_blank" style="color: #2563eb; text-decoration: none; font-weight: 600; white-space: nowrap;">Ver todos os envios &rarr;</a></p>
+      </td>
+    </tr>
 
-<div>
-  {submission}
+    <!-- Submission Content -->
+    <tr>
+      <td style="padding: 4px 20px 6px 20px;">
+        {submission}
+      </td>
+    </tr>
 
-  <p>
-    <a href="{link}">Ver todos os envios</a>
-  </p>
+    <!-- Footer -->
+    <tr>
+      <td style="padding: 6px 20px; border-top: 1px solid #f1f5f9; text-align: center;">
+        <p style="margin: 0; font-size: 11px; color: #94a3b8;">
+          Você recebeu este e-mail porque as notificações de envio estão ativadas para este formulário.
+        </p>
+      </td>
+    </tr>
+  </table>
 </div>

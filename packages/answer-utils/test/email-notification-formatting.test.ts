@@ -158,4 +158,36 @@ describe('Email Notification Formatting', () => {
       "Waqas you're done! Now enter your email address to receive your results."
     )
   })
+
+  it('lists unanswered questions on one line instead of one row each', () => {
+    const blank = (id: string, title: string, kind: FieldKindEnum, value: any) => ({
+      id,
+      title,
+      kind,
+      value
+    })
+    const html = answersToHtml([
+      blank('1', 'Name', FieldKindEnum.SHORT_TEXT, 'Gary'),
+      blank('2', 'Company', FieldKindEnum.SHORT_TEXT, ''),
+      blank('3', 'Style', FieldKindEnum.MULTIPLE_CHOICE, { value: [] }),
+      blank('4', 'Notes <b>', FieldKindEnum.LONG_TEXT, undefined),
+      blank('5', 'Agree', FieldKindEnum.YES_NO, false),
+      blank('6', 'Score', FieldKindEnum.NUMBER, 0)
+    ])
+
+    expect(html.match(/<tr>/g)?.length).toBe(4)
+    expect(html).toContain('No response (3): Company · Style · Notes &lt;b&gt;')
+    // `false` and `0` are real answers
+    expect(html).toContain('✗ No')
+    expect(html).not.toContain('[object Object]')
+  })
+
+  it('gives long answers the full width below their question', () => {
+    const html = answersToHtml([
+      { id: '1', title: 'Short', kind: FieldKindEnum.LONG_TEXT, value: 'Fits beside' },
+      { id: '2', title: 'Long', kind: FieldKindEnum.LONG_TEXT, value: 'word '.repeat(60) }
+    ])
+
+    expect(html.match(/colspan="2"/g)?.length).toBe(1)
+  })
 })

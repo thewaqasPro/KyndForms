@@ -196,7 +196,7 @@ export class MailService {
     const safeLogo = options.logo ? safeEmailLink(options.logo) : ''
     const logoBlock =
       safeLogo && safeLogo !== '#'
-        ? `<div style="text-align: center; margin-bottom: 20px;"><img src="${escapeHtml(safeLogo)}" alt="${escapeHtml(options.workspaceName || options.formName)}" style="max-height: 52px; max-width: 200px; object-fit: contain; display: inline-block;" /></div>`
+        ? `<div style="margin-bottom: 6px;"><img src="${escapeHtml(safeLogo)}" alt="${escapeHtml(options.workspaceName || options.formName)}" style="max-height: 28px; max-width: 140px; object-fit: contain; display: inline-block;" /></div>`
         : ''
 
     await this.addQueue(

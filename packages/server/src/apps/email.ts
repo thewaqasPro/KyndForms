@@ -74,13 +74,13 @@ export default {
     const safeSubmissionId = escapeHtml(submission.id)
 
     const htmlBody = `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1e293b; background-color: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0;">
-        <h2 style="color: #0f172a; margin-top: 0; margin-bottom: 8px; font-size: 20px;">New Submission for ${safeFormName}</h2>
-        <p style="color: #64748b; font-size: 13px; margin-top: 0; margin-bottom: 20px;">Submission ID: ${safeSubmissionId}</p>
-        <div style="border-top: 1px solid #e2e8f0; padding-top: 16px; font-size: 14px; line-height: 1.6;">
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 640px; margin: 0 auto; padding: 12px 20px; color: #1e293b; background-color: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0;">
+        <h2 style="color: #0f172a; margin: 0; font-size: 16px; line-height: 1.3;">New Submission for ${safeFormName}</h2>
+        <p style="color: #64748b; font-size: 12px; margin: 2px 0 8px 0;">Submission ID: ${safeSubmissionId}</p>
+        <div style="border-top: 1px solid #e2e8f0; padding-top: 4px; font-size: 13px; line-height: 1.4;">
           ${htmlAnswers}
         </div>
-        <div style="border-top: 1px solid #e2e8f0; margin-top: 24px; padding-top: 16px; font-size: 12px; color: #94a3b8; text-align: center;">
+        <div style="border-top: 1px solid #e2e8f0; margin-top: 10px; padding-top: 8px; font-size: 11px; color: #94a3b8; text-align: center;">
           Sent automatically via KyndForm
         </div>
       </div>
