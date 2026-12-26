@@ -7,10 +7,10 @@ import { TeamModel, UserModel } from '@model'
 import { Args, Mutation, Resolver } from '@nestjs/graphql'
 import {
   AuthService,
+  DataCleanupService,
   FormService,
   MailService,
   MediaService,
-  SubmissionService,
   TeamService
 } from '@service'
 
@@ -21,7 +21,7 @@ export class DissolveTeamResolver {
     private readonly authService: AuthService,
     private readonly teamService: TeamService,
     private readonly formService: FormService,
-    private readonly submissionService: SubmissionService,
+    private readonly dataCleanupService: DataCleanupService,
     private readonly mailService: MailService,
     private readonly mediaService?: MediaService
   ) {}
@@ -52,7 +52,7 @@ export class DissolveTeamResolver {
         'settings.active': false,
         status: FormStatusEnum.TRASH
       })
-      await this.submissionService.deleteAll(formIds)
+      await this.dataCleanupService.deleteFormData(formIds)
       await this.formService.delete(formIds)
     }
 
@@ -60,6 +60,7 @@ export class DissolveTeamResolver {
       await this.mediaService.deleteByTeam(team.id)
     }
 
+    await this.dataCleanupService.deleteWorkspaceData(team.id)
     await this.teamService.deleteAllMemberInTeam(team.id)
     await this.teamService.delete(team.id)
 

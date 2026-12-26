@@ -53,6 +53,9 @@ export default function FormSettings() {
       settings.active = !settings.closeForm
       delete settings.closeForm
 
+      // An empty string is not a valid URL; null clears the saved one.
+      settings.defaultRedirectUrl = settings.defaultRedirectUrl?.trim() || null
+
       const currentLocale = helper.isValid(settings.locale)
         ? settings.locale
         : rcForm.getFieldValue('locale')

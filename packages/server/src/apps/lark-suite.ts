@@ -1,5 +1,5 @@
 import { FormModel, SubmissionModel } from '@model'
-import { assertSafeOutboundRequest, sendIntegrationRequest, skipDelivery } from '@utils'
+import { assertSafeOutboundRequest, maskSecret, sendIntegrationRequest, skipDelivery } from '@utils'
 
 export interface LarkSuiteConfig {
   webhookUrl: string
@@ -65,6 +65,7 @@ export default {
 
     return sendIntegrationRequest({
       url: url.toString(),
+      logUrl: maskSecret(url.toString()),
       lookup,
       json: payload,
       timeout: 10_000

@@ -5,6 +5,7 @@ import {
   FormField,
   HiddenField,
   HiddenFieldAnswer,
+  STATEMENT_FIELD_KINDS,
   SubmissionCategoryEnum,
   SubmissionStatusEnum
 } from '@kyndform/shared-types-enums'
@@ -60,6 +61,35 @@ const SYSTEM_CONTROL_KEYS = new Set([
   'g-recaptcha-response',
   'cf-turnstile-response'
 ])
+
+const MAX_FORM_FIELDS = 100
+const MAX_HIDDEN_FIELDS = 50
+const MAX_FIELD_KEY_LENGTH = 100
+
+/** Tracking parameters every form may learn by itself. */
+const STANDARD_HIDDEN_KEYS = new Set([
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_term',
+  'utm_content',
+  'utm_id',
+  'referrer',
+  'ref',
+  'client_id',
+  'session_id'
+])
+
+/**
+ * Anyone can post to a form, so by default only a form without questions learns them from its
+ * first submission. Owners can turn this on or off for good with the `autoCreateFields` setting.
+ */
+function canAutoCreateFields(form: Pick<FormModel, 'fields' | 'settings'>): boolean {
+  return (
+    form.settings?.autoCreateFields ??
+    !form.fields?.some(field => !STATEMENT_FIELD_KINDS.includes(field.kind))
+  )
+}
 
 function isHiddenFieldKey(key: string): boolean {
   const lower = key.toLowerCase()
@@ -476,6 +506,7 @@ export class HeadlessFormController {
     const formHiddenFields = [...(form.hiddenFields || [])]
     const newFormFields: FormField[] = []
     const newHiddenFields: HiddenField[] = []
+    const canCreateFields = canAutoCreateFields(form)
 
     for (const [key, value] of Object.entries(rawBody)) {
       if (SYSTEM_CONTROL_KEYS.has(key)) {
@@ -483,18 +514,23 @@ export class HeadlessFormController {
       }
 
       const normKey = normalizeKey(key)
-      const isConfiguredHidden = formHiddenFields.some(
+      const configuredHidden = formHiddenFields.find(
         h => h.id === key || h.name === key || normalizeKey(h.name) === normKey
       )
 
-      if (isHiddenFieldKey(key) || isConfiguredHidden) {
+      if (isHiddenFieldKey(key) || configuredHidden) {
         hiddenFields.push({
-          id: key,
-          name: key,
+          id: configuredHidden?.id || key,
+          name: configuredHidden?.name || key,
           value: typeof value === 'object' ? JSON.stringify(value) : String(value ?? '')
         })
 
-        if (!formHiddenFields.some(h => h.id === key || h.name === key)) {
+        if (
+          !configuredHidden &&
+          (canCreateFields || STANDARD_HIDDEN_KEYS.has(key.toLowerCase())) &&
+          key.length <= MAX_FIELD_KEY_LENGTH &&
+          formHiddenFields.length < MAX_HIDDEN_FIELDS
+        ) {
           const newHf: HiddenField = { id: key, name: key }
           newHiddenFields.push(newHf)
           formHiddenFields.push(newHf)
@@ -543,10 +579,10 @@ export class HeadlessFormController {
 
       if (!existingField) {
         if (
-          key.length <= 100 &&
-          formFields.length < 100 &&
-          newFormFields.length < 25 &&
-          (form.settings as any)?.autoCreateFields !== false
+          canCreateFields &&
+          key.length <= MAX_FIELD_KEY_LENGTH &&
+          formFields.length < MAX_FORM_FIELDS &&
+          newFormFields.length < 25
         ) {
           const fieldKind = inferFieldKind(key, formattedValue, isUploadedFile)
           const fieldTitle = formatFieldTitle(key)
@@ -598,8 +634,22 @@ export class HeadlessFormController {
       })
     }
 
+    // Akismet spam check if enabled
+    if (form.settings?.filterSpam && category !== SubmissionCategoryEnum.SPAM) {
+      const isSpam = await this.endpointService.verifySpam({
+        answers,
+        ip: client.ip
+      })
+      if (isSpam) {
+        category = SubmissionCategoryEnum.SPAM
+      }
+    }
+
     // If new dynamic fields or hidden fields were discovered, update form schema with Redis lock
-    if (newFormFields.length > 0 || newHiddenFields.length > 0) {
+    if (
+      category !== SubmissionCategoryEnum.SPAM &&
+      (newFormFields.length > 0 || newHiddenFields.length > 0)
+    ) {
       await this.redisService.withLock(`headless-schema:${form.id}`, '10s', async () => {
         const currentForm = await this.formService.findById(form.id)
         if (!currentForm) {
@@ -611,10 +661,13 @@ export class HeadlessFormController {
         }
         let shouldUpdate = false
 
-        if (newFormFields.length > 0 && (currentForm.settings as any)?.autoCreateFields !== false) {
+        if (newFormFields.length > 0 && currentForm.settings?.autoCreateFields !== false) {
           const currentFields = [...(currentForm.fields || [])]
           for (const newField of newFormFields) {
-            if (!currentFields.some(f => f.id === newField.id || f.label === newField.label)) {
+            if (
+              currentFields.length < MAX_FORM_FIELDS &&
+              !currentFields.some(f => f.id === newField.id || f.label === newField.label)
+            ) {
               currentFields.push(newField)
             }
           }
@@ -628,7 +681,10 @@ export class HeadlessFormController {
         if (newHiddenFields.length > 0) {
           const currentHidden = [...(currentForm.hiddenFields || [])]
           for (const newHf of newHiddenFields) {
-            if (!currentHidden.some(h => h.id === newHf.id || h.name === newHf.name)) {
+            if (
+              currentHidden.length < MAX_HIDDEN_FIELDS &&
+              !currentHidden.some(h => h.id === newHf.id || h.name === newHf.name)
+            ) {
               currentHidden.push(newHf)
             }
           }
@@ -640,17 +696,6 @@ export class HeadlessFormController {
           await this.formService.update(form.id, updatePayload)
         }
       })
-    }
-
-    // Akismet spam check if enabled
-    if (form.settings?.filterSpam && category !== SubmissionCategoryEnum.SPAM) {
-      const isSpam = await this.endpointService.verifySpam({
-        answers,
-        ip: client.ip
-      })
-      if (isSpam) {
-        category = SubmissionCategoryEnum.SPAM
-      }
     }
 
     let status = SubmissionStatusEnum.PUBLIC

@@ -119,16 +119,12 @@ export function build(baseUrl: string) {
     assert.ok(list.some(x => x.id === f.formId))
   })
 
-  test('deleteForm against a NORMAL form leaves it in place but server still returns true', async () => {
-    // Documents the live server behaviour: `formService.delete` only removes
-    // rows where status=TRASH, but `deleteForm` returns `true` regardless.
-    // Treat this as a regression lock until the resolver propagates the
-    // service's deletedCount.
+  test('deleteForm against a NORMAL form is rejected and leaves it in place', async () => {
     const f = await provisionForm()
-    const claimed = await f.owner.client.gqlOk<boolean>('deleteForm', DELETE_FORM_GQL, {
+    const result = await f.owner.client.gql('deleteForm', DELETE_FORM_GQL, {
       input: { formId: f.formId }
     })
-    assert.strictEqual(claimed, true, 'server currently returns true even when nothing was deleted')
+    assert.ok(result.errors.length > 0, 'only trashed forms can be deleted')
 
     const list = await f.owner.client.gqlOk<any[]>('forms', FORMS_GQL, {
       input: { projectId: f.projectId, status: 1 }

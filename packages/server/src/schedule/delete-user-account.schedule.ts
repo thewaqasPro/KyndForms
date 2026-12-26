@@ -2,11 +2,11 @@ import { FormStatusEnum } from '@kyndform/shared-types-enums'
 import { Process, Processor } from '@nestjs/bull'
 
 import {
+  DataCleanupService,
   FormService,
   MailService,
   MediaService,
   SocialLoginService,
-  SubmissionService,
   TeamService,
   UserService
 } from '@service'
@@ -20,7 +20,7 @@ export class DeleteUserAccountSchedule extends BaseQueue {
     private readonly socialLoginService: SocialLoginService,
     private readonly teamService: TeamService,
     private readonly formService: FormService,
-    private readonly submissionService: SubmissionService,
+    private readonly dataCleanupService: DataCleanupService,
     private readonly mailService: MailService,
     private readonly mediaService?: MediaService
   ) {
@@ -49,7 +49,7 @@ export class DeleteUserAccountSchedule extends BaseQueue {
                 'settings.active': false,
                 status: FormStatusEnum.TRASH
               })
-              await this.submissionService.deleteAll(formIds)
+              await this.dataCleanupService.deleteFormData(formIds)
               await this.formService.delete(formIds)
             }
 
@@ -57,6 +57,7 @@ export class DeleteUserAccountSchedule extends BaseQueue {
               await this.mediaService.deleteByTeam(teamId)
             }
 
+            await this.dataCleanupService.deleteWorkspaceData(teamId)
             await this.teamService.deleteAllMemberInTeam(teamId)
             await this.teamService.delete(teamId)
           } else {

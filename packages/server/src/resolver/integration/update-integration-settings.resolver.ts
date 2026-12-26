@@ -6,7 +6,7 @@ import { helper } from '@kyndform/utils'
 import { IntegrationStatusEnum } from '@model'
 import { Args, Mutation, Resolver } from '@nestjs/graphql'
 import { AppService, IntegrationService } from '@service'
-import { assertSafeOutboundUrl } from '@utils'
+import { assertSafeOutboundUrl, restoreMaskedSecrets } from '@utils'
 
 @Resolver()
 @Auth()
@@ -36,8 +36,15 @@ export class UpdateIntegrationSettingsResolver {
       await assertSafeOutboundUrl(input.config.endpointUrl)
     }
 
+    const existing = await this.integrationService.findOne(input.formId, app.id)
+    const { config, unresolved } = restoreMaskedSecrets(input.config, existing?.config)
+
+    if (unresolved.length > 0) {
+      throw new BadRequestException(`Please enter the full value for: ${unresolved.join(', ')}`)
+    }
+
     await this.integrationService.createOrUpdate(input.formId, app.id, {
-      config: input.config,
+      config,
       status: IntegrationStatusEnum.ACTIVE,
       consecutiveFailures: 0,
       lastErrorMessage: undefined,

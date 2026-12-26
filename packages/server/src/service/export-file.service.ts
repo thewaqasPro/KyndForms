@@ -11,33 +11,11 @@ import { FieldInfo, parseAsync } from 'json2csv'
 import { htmlUtils, parsePlainAnswer } from '@kyndform/answer-utils'
 import { helper, unixDate } from '@kyndform/utils'
 import { SubmissionModel } from '@model'
+import { neutralizeSpreadsheetFormula } from '@utils'
 
 const FIELD_ID_KEY = '#'
 const START_DATE_KEY = 'Start Date (UTC)'
 const SUBMIT_DATE_KEY = 'Submit Date (UTC)'
-const SPREADSHEET_FORMULA_PREFIXES = new Set(['=', '+', '-', '@'])
-
-function neutralizeSpreadsheetFormula(value: string): string {
-  let index = 0
-
-  while (index < value.length) {
-    const character = value[index]
-    const code = character.charCodeAt(0)
-    const isControlCharacter = code <= 0x1f || (code >= 0x7f && code <= 0x9f)
-
-    if (!isControlCharacter && character.trim() !== '') {
-      break
-    }
-
-    index += 1
-  }
-
-  if (SPREADSHEET_FORMULA_PREFIXES.has(value[index])) {
-    return `'${value}`
-  }
-
-  return value
-}
 
 @Injectable()
 export class ExportFileService {

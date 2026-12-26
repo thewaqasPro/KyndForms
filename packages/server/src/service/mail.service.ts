@@ -6,6 +6,7 @@ import { basename, extname, join } from 'path'
 
 import { EMAIL_TEMPLATES_DIR, SMTP_FROM } from '@environments'
 import { helper } from '@kyndform/utils'
+import { sanitizeEmailHtml } from '@utils'
 
 interface JoinWorkspaceAlertOptions {
   teamName: string
@@ -204,7 +205,7 @@ export class MailService {
       to,
       {
         ...options,
-        submission: trustedHtml(options.submission),
+        submission: trustedHtml(sanitizeEmailHtml(options.submission)),
         logoBlock: trustedHtml(logoBlock),
         workspaceName: options.workspaceName || 'KyndForm',
         submissionDate: options.submissionDate || ''

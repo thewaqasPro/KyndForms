@@ -1,6 +1,6 @@
 import { SubmissionCategoryEnum } from '@kyndform/shared-types-enums'
 import { InjectQueue } from '@nestjs/bull'
-import { Injectable } from '@nestjs/common'
+import { Injectable, OnApplicationBootstrap } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import { Queue } from 'bull'
 import { Model } from 'mongoose'
@@ -14,10 +14,18 @@ import {
   IntegrationStatusEnum,
   WorkspaceIntegrationModel
 } from '@model'
-import { Logger } from '@utils'
+import {
+  Logger,
+  SECRET_SETTING_NAMES,
+  canEncryptSecrets,
+  encryptConfig,
+  encryptSecret,
+  isEncryptedSecret,
+  mapToObject
+} from '@utils'
 
 @Injectable()
-export class IntegrationService {
+export class IntegrationService implements OnApplicationBootstrap {
   private readonly logger = new Logger(IntegrationService.name)
 
   constructor(
@@ -29,6 +37,52 @@ export class IntegrationService {
     @InjectQueue('SubmissionNotificationQueue') private readonly submissionNotificationQueue: Queue,
     private readonly deliveryService: IntegrationDeliveryService
   ) {}
+
+  async onApplicationBootstrap(): Promise<void> {
+    if (!canEncryptSecrets()) {
+      this.logger.warn(
+        'Integration credentials are stored unencrypted. Set FORM_ENCRYPTION_KEY to a random value of at least 16 characters.'
+      )
+      return
+    }
+
+    try {
+      await this.encryptStoredCredentials()
+    } catch (err: any) {
+      // Unencrypted credentials keep working, so this must not stop the server from starting.
+      this.logger.error(`Failed to encrypt stored integration credentials: ${err?.message}`)
+    }
+  }
+
+  /** Encrypts credentials that were saved before encryption was introduced. */
+  public async encryptStoredCredentials(): Promise<number> {
+    let count = 0
+
+    for (const model of [this.integrationModel, this.workspaceIntegrationModel] as Model<any>[]) {
+      for (const row of await model.find({}, { config: 1 }).lean()) {
+        const config = mapToObject(row.config)
+
+        for (const name of SECRET_SETTING_NAMES) {
+          const value = config[name]
+          if (typeof value !== 'string' || value === '' || isEncryptedSecret(value)) continue
+
+          // Matching the old value keeps a token that is being refreshed right now.
+          const result = await model.updateOne(
+            { _id: row._id, [`config.${name}`]: value },
+            { $set: { [`config.${name}`]: encryptSecret(value) } },
+            { timestamps: false }
+          )
+          count += result.modifiedCount
+        }
+      }
+    }
+
+    if (count > 0) {
+      this.logger.info(`Encrypted ${count} stored integration credentials`)
+    }
+
+    return count
+  }
 
   async findById(id: string): Promise<IntegrationModel | null> {
     return this.integrationModel.findById(id)
@@ -69,6 +123,15 @@ export class IntegrationService {
     return result.acknowledged
   }
 
+  /** Changes single settings and keeps the others. */
+  async updateConfig(id: string, updates: Record<string, any>): Promise<any> {
+    return this.update(id, {
+      $set: Object.fromEntries(
+        Object.entries(encryptConfig(updates)).map(([key, value]) => [`config.${key}`, value])
+      )
+    })
+  }
+
   async updateAllBy(conditions: Record<string, any>, updates: Record<string, any>): Promise<any> {
     const result = await this.integrationModel.updateMany(conditions, updates)
     return result.matchedCount > 0
@@ -77,8 +140,11 @@ export class IntegrationService {
   async createOrUpdate(
     formId: string,
     appId: string,
-    updates: Partial<IntegrationModel>
+    changes: Partial<IntegrationModel>
   ): Promise<string> {
+    const updates = changes.config
+      ? { ...changes, config: encryptConfig(changes.config) }
+      : { ...changes }
     const integration = await this.findOne(formId, appId)
 
     if (integration) {
@@ -118,7 +184,7 @@ export class IntegrationService {
     configUpdates: Record<string, any>
   ): Promise<WorkspaceIntegrationModel | null> {
     const setPayload: Record<string, any> = {}
-    for (const [key, value] of Object.entries(configUpdates)) {
+    for (const [key, value] of Object.entries(encryptConfig(configUpdates))) {
       setPayload[`config.${key}`] = value
     }
 

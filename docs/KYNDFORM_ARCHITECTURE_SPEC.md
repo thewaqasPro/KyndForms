@@ -25,12 +25,16 @@
 * **Capabilities**:
   * Accepts raw JSON payloads or multipart `FormData` from external clients (static sites, mobile apps, cURL).
   * Auto-infers field kinds (`FieldKindEnum.NUMBER`, `FieldKindEnum.DATE`, `FieldKindEnum.LONG_TEXT`, `FieldKindEnum.SHORT_TEXT`, `FieldKindEnum.FULL_NAME`) from incoming payload keys.
-  * Dynamically discovers and auto-appends newly discovered fields to `form.fields` and `_drafts` in MongoDB when `autoCreateFields` is enabled on the form.
+  * Dynamically discovers and auto-appends newly discovered fields to `form.fields` and `_drafts` in MongoDB when `autoCreateFields` is enabled on the form. When the setting was never changed, only a form without questions learns its fields (from its first submission), because anyone can post to the endpoint. Unknown inputs are always kept in the submission. Spam never changes the form.
   * Automatically records hidden fields (`utm_*`, `ref_*`, `client_id`, etc.).
   * Multi-layer bot protection: Honeypot fields (`_gotcha`, `_honeypot`, `_bot`), reCAPTCHA integration, Akismet spam detection.
   * IP submission limiting via `SubmissionIpLimitService`.
   * Integration queue triggers for real-time webhooks, Slack, Discord, email notifications.
 * **View Template:** `packages/server/view/form-submitted.html` (renders a clean confirmation page for standard HTML form posts).
+* **Integration credentials:** `packages/server/src/utils/integration-secrets.ts`
+  * Encrypted at rest with `FORM_ENCRYPTION_KEY` (at least 16 characters) and masked in every API response. Read them only through `decryptConfig`, write them only through `IntegrationService`, and add new credential setting names to `SECRET_SETTING_NAMES`.
+* **Permanent deletion:** `packages/server/src/service/data-cleanup.service.ts`
+  * Every path that permanently deletes forms or workspaces must call `DataCleanupService` first.
 
 ### B. Project-Scoped Media & Asset Library
 * **File:** `packages/server/src/controller/media.controller.ts`

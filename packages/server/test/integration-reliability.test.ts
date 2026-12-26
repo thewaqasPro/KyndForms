@@ -80,11 +80,7 @@ function createQueue(options: {
     findById: async (id: string) => ({ id, config: { ...options.forms[id] } }),
     findWorkspaceIntegration: async () =>
       options.workspace ? { config: { ...options.workspace } } : null,
-    update: async (id: string, { $set }: any) => {
-      for (const [key, value] of Object.entries($set)) {
-        options.forms[id][key.replace('config.', '')] = value
-      }
-    },
+    updateConfig: async (id: string, updates: any) => Object.assign(options.forms[id], updates),
     updateWorkspaceIntegration: async (_team: string, _app: string, updates: any) =>
       Object.assign(options.workspace!, updates)
   }
@@ -447,9 +443,14 @@ async function testGuardAcceptsBareTeamId() {
 
 async function testSavingWorkspaceSettingsKeepsOmittedOnes() {
   const saved: any[] = []
-  const resolver = new WorkspaceIntegrationResolver(new AppService(), {
-    updateWorkspaceIntegration: async (...args: any[]) => saved.push(args)
-  } as any)
+  const resolver = new WorkspaceIntegrationResolver(
+    new AppService(),
+    {
+      findWorkspaceIntegration: async () => null,
+      updateWorkspaceIntegration: async (...args: any[]) => saved.push(args)
+    } as any,
+    {} as any
+  )
   await resolver.updateWorkspaceIntegrationSettings({ isOwner: true } as any, {
     teamId: 't',
     appId: 'podium',
@@ -459,12 +460,14 @@ async function testSavingWorkspaceSettingsKeepsOmittedOnes() {
 
   // Stored config is a Mongoose map; it has to reach the client as plain JSON.
   const Model = mongoose.model('WorkspaceIntegrationTest', WorkspaceIntegrationSchema)
-  const doc = new Model({ teamId: 't', appId: 'podium', config: { apiToken: 'x' } })
-  const reader = new WorkspaceIntegrationResolver(new AppService(), {
-    findAllWorkspaceIntegrations: async () => [doc]
-  } as any)
+  const doc = new Model({ teamId: 't', appId: 'podium', config: { locationUid: 'x' } })
+  const reader = new WorkspaceIntegrationResolver(
+    new AppService(),
+    { findAllWorkspaceIntegrations: async () => [doc] } as any,
+    {} as any
+  )
   const [item] = await reader.workspaceIntegrations('t')
-  assert.strictEqual(JSON.parse(JSON.stringify(item)).config.apiToken, 'x')
+  assert.strictEqual(JSON.parse(JSON.stringify(item)).config.locationUid, 'x')
 }
 
 async function testRequestHelperAgainstRealServer() {

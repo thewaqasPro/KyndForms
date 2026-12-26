@@ -114,8 +114,11 @@ async function testProjectDeletionDisablesAndPurgesFormsBeforeProject() {
       }
     } as any,
     {
-      deleteAll: async () => {
-        events.push('delete submissions')
+      deleteFormData: async () => {
+        events.push('delete form data')
+      },
+      deleteWorkspaceData: async () => {
+        events.push('delete workspace credentials')
       }
     } as any,
     {
@@ -142,7 +145,7 @@ async function testProjectDeletionDisablesAndPurgesFormsBeforeProject() {
     'verification',
     'find forms',
     'disable forms',
-    'delete submissions',
+    'delete form data',
     'delete forms',
     'delete project media',
     'delete project members',
@@ -182,8 +185,11 @@ async function testWorkspaceDeletionDisablesAndPurgesFormsBeforeWorkspace() {
       }
     } as any,
     {
-      deleteAll: async () => {
-        events.push('delete submissions')
+      deleteFormData: async () => {
+        events.push('delete form data')
+      },
+      deleteWorkspaceData: async () => {
+        events.push('delete workspace credentials')
       }
     } as any,
     {
@@ -209,9 +215,10 @@ async function testWorkspaceDeletionDisablesAndPurgesFormsBeforeWorkspace() {
     'verification',
     'find forms',
     'disable forms',
-    'delete submissions',
+    'delete form data',
     'delete forms',
     'delete workspace media',
+    'delete workspace credentials',
     'delete workspace members',
     'delete workspace',
     'send alert'
@@ -263,8 +270,11 @@ async function testAccountDeletionCleansOwnedWorkspaceBeforeUser() {
       }
     } as any,
     {
-      deleteAll: async () => {
-        events.push('delete submissions')
+      deleteFormData: async () => {
+        events.push('delete form data')
+      },
+      deleteWorkspaceData: async () => {
+        events.push('delete workspace credentials')
       }
     } as any,
     {
@@ -284,9 +294,10 @@ async function testAccountDeletionCleansOwnedWorkspaceBeforeUser() {
   assert.deepStrictEqual(events, [
     'find forms',
     'disable forms',
-    'delete submissions',
+    'delete form data',
     'delete forms',
     'delete workspace media',
+    'delete workspace credentials',
     'delete workspace members',
     'delete workspace',
     'leave joined workspace',

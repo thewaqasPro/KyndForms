@@ -121,11 +121,17 @@ export class IntegrationService {
     return res.data?.workspaceIntegrations || []
   }
 
-  static async updateWorkspaceSettings(teamId: string, appId: string, config: AnyMap) {
+  /** Pass `formId` when `config` comes from a form, whose saved credentials are masked. */
+  static async updateWorkspaceSettings(
+    teamId: string,
+    appId: string,
+    config: AnyMap,
+    formId?: string
+  ) {
     return apollo.mutate({
       mutation: UPDATE_WORKSPACE_INTEGRATION_SETTINGS_GQL,
       variables: {
-        input: { teamId, appId, config }
+        input: { teamId, appId, config, formId }
       }
     })
   }

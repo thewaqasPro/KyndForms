@@ -51,6 +51,10 @@ export class UpdateFormResolver {
       ['autoCreateFields', 'settings.autoCreateFields']
     ])
 
+    if (helper.isNull(input.defaultRedirectUrl)) {
+      updates['settings.defaultRedirectUrl'] = null
+    }
+
     if (helper.isValid(input.password)) {
       updates['settings.password'] = await passwordHash(input.password!, BCRYPT_SALT)
     }

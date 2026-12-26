@@ -1,7 +1,7 @@
 import { google } from 'googleapis'
 
 import { FormModel, SubmissionModel } from '@model'
-import { skipDelivery } from '@utils'
+import { neutralizeSpreadsheetFormula, skipDelivery } from '@utils'
 
 export interface GoogleSheetsConfig {
   spreadsheetId: string
@@ -74,7 +74,7 @@ export default {
       const answer = submission.answers?.find(a => a.id === field.id)
       if (!answer) return ''
       if (typeof answer.value === 'object') return JSON.stringify(answer.value)
-      return String(answer.value ?? '')
+      return neutralizeSpreadsheetFormula(String(answer.value ?? ''))
     })
 
     // Append submission ID and submission date

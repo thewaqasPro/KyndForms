@@ -60,6 +60,16 @@ export default function FormSettingsProtection() {
 
         <Form.Item
           className="[&_[data-slot=content]]:pt-1.5"
+          name="autoCreateFields"
+          label="Add new fields from headless submissions"
+          description="Turn on while connecting your own website form. Anyone can post to the form endpoint, so keep it off otherwise. Unknown inputs are still saved with each submission."
+          isInline
+        >
+          <Switch />
+        </Form.Item>
+
+        <Form.Item
+          className="[&_[data-slot=content]]:pt-1.5"
           name="defaultRedirectUrl"
           label="Default Redirect URL"
           description="Fallback URL where respondents are redirected after static form submission if _next is not specified."

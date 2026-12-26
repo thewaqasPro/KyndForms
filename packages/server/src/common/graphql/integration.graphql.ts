@@ -122,6 +122,10 @@ export class WorkspaceIntegrationInput {
 
 @InputType()
 export class UpdateWorkspaceIntegrationInput extends WorkspaceIntegrationInput {
+  /** Set when the credentials of this form are being shared with the workspace. */
+  @Field({ nullable: true })
+  formId?: string
+
   @Field(type => GraphQLJSONObject)
   config: Record<string, any>
 }

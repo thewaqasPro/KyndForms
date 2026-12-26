@@ -1,7 +1,7 @@
 import got from 'got'
 
 import { FormModel, SubmissionModel } from '@model'
-import { assertSafeOutboundRequest, skipDelivery } from '@utils'
+import { assertSafeOutboundRequest, maskSecret, skipDelivery } from '@utils'
 
 export interface ZapierConfig {
   webhookUrl: string
@@ -62,14 +62,14 @@ export default {
       })
 
       return {
-        endpointUrl: config.webhookUrl,
+        endpointUrl: maskSecret(config.webhookUrl),
         requestMethod: 'POST',
         requestPayload: payload,
         responseStatus: res?.statusCode,
         responseBody: res?.body
       }
     } catch (err: any) {
-      err.diagnosticUrl = config.webhookUrl
+      err.diagnosticUrl = maskSecret(config.webhookUrl)
       err.diagnosticMethod = 'POST'
       err.diagnosticPayload = payload
       throw err

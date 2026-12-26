@@ -571,6 +571,8 @@ export const FORM_DETAIL_GQL = gql`
         closedFormTitle
         closedFormDescription
         layoutMode
+        defaultRedirectUrl
+        autoCreateFields
         redirectOnCompletion
         redirectUrl
         metaTitle

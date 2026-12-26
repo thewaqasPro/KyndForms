@@ -9,14 +9,16 @@ import {
 import { helper, pickObject } from '@kyndform/utils'
 import { TeamModel } from '@model'
 import { Args, Mutation, Query, Resolver } from '@nestjs/graphql'
-import { AppService, IntegrationService } from '@service'
+import { AppService, FormService, IntegrationService } from '@service'
+import { maskConfig, restoreMaskedSecrets } from '@utils'
 
 @Resolver()
 @Auth()
 export class WorkspaceIntegrationResolver {
   constructor(
     private readonly appService: AppService,
-    private readonly integrationService: IntegrationService
+    private readonly integrationService: IntegrationService,
+    private readonly formService: FormService
   ) {}
 
   @Query(returns => WorkspaceIntegrationType, { nullable: true })
@@ -31,7 +33,7 @@ export class WorkspaceIntegrationResolver {
       id: item.id,
       teamId: item.teamId,
       appId: item.appId,
-      config: helper.isEmpty(item.config) ? {} : (item.config as any),
+      config: maskConfig(item.config),
       createdAt: (item as any).createdAt,
       updatedAt: (item as any).updatedAt
     }
@@ -45,7 +47,7 @@ export class WorkspaceIntegrationResolver {
       id: item.id,
       teamId: item.teamId,
       appId: item.appId,
-      config: helper.isEmpty(item.config) ? {} : (item.config as any),
+      config: maskConfig(item.config),
       createdAt: (item as any).createdAt,
       updatedAt: (item as any).updatedAt
     }))
@@ -77,7 +79,13 @@ export class WorkspaceIntegrationResolver {
       throw new BadRequestException('Invalid attributes arguments')
     }
 
-    await this.integrationService.updateWorkspaceIntegration(input.teamId, input.appId, updates)
+    const { config, unresolved } = restoreMaskedSecrets(updates, await this.findStoredConfig(input))
+
+    if (unresolved.length > 0) {
+      throw new BadRequestException(`Please enter the full value for: ${unresolved.join(', ')}`)
+    }
+
+    await this.integrationService.updateWorkspaceIntegration(input.teamId, input.appId, config)
     return true
   }
 
@@ -92,5 +100,20 @@ export class WorkspaceIntegrationResolver {
     }
 
     return this.integrationService.deleteWorkspaceIntegration(input.teamId, input.appId)
+  }
+
+  /** The config whose masked credentials the client has on screen. */
+  private async findStoredConfig(input: UpdateWorkspaceIntegrationInput): Promise<unknown> {
+    if (!input.formId) {
+      return (await this.integrationService.findWorkspaceIntegration(input.teamId, input.appId))
+        ?.config
+    }
+
+    const form = await this.formService.findByIdInTeam(input.formId, input.teamId)
+    if (!form) {
+      throw new BadRequestException('The form does not exist')
+    }
+
+    return (await this.integrationService.findOne(input.formId, input.appId))?.config
   }
 }

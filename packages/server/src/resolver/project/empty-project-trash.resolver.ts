@@ -3,14 +3,14 @@ import { FormStatusEnum } from '@kyndform/shared-types-enums'
 import { Auth, ProjectGuard } from '@decorator'
 import { ProjectDetailInput } from '@graphql'
 import { Args, Mutation, Resolver } from '@nestjs/graphql'
-import { FormService, SubmissionService } from '@service'
+import { DataCleanupService, FormService } from '@service'
 
 @Resolver()
 @Auth()
 export class EmptyProjectTrashResolver {
   constructor(
     private readonly formService: FormService,
-    private readonly submissionService: SubmissionService
+    private readonly dataCleanupService: DataCleanupService
   ) {}
 
   @Mutation(returns => Boolean)
@@ -21,8 +21,8 @@ export class EmptyProjectTrashResolver {
     if (forms.length > 0) {
       const formIds = forms.map(form => form.id)
 
+      await this.dataCleanupService.deleteFormData(formIds)
       await this.formService.delete(formIds)
-      await this.submissionService.deleteAll(formIds)
     }
 
     return true

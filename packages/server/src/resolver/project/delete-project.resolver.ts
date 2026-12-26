@@ -7,11 +7,11 @@ import { ProjectModel, TeamModel, UserModel } from '@model'
 import { Args, Mutation, Resolver } from '@nestjs/graphql'
 import {
   AuthService,
+  DataCleanupService,
   FormService,
   MailService,
   MediaService,
-  ProjectService,
-  SubmissionService
+  ProjectService
 } from '@service'
 
 @Resolver()
@@ -21,7 +21,7 @@ export class DeleteProjectResolver {
     private readonly authService: AuthService,
     private readonly projectService: ProjectService,
     private readonly formService: FormService,
-    private readonly submissionService: SubmissionService,
+    private readonly dataCleanupService: DataCleanupService,
     private readonly mailService: MailService,
     private readonly mediaService?: MediaService
   ) {}
@@ -53,7 +53,7 @@ export class DeleteProjectResolver {
         'settings.active': false,
         status: FormStatusEnum.TRASH
       })
-      await this.submissionService.deleteAll(formIds)
+      await this.dataCleanupService.deleteFormData(formIds)
       await this.formService.delete(formIds)
     }
 

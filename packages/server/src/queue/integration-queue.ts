@@ -11,7 +11,7 @@ import {
   RedisService,
   SubmissionService
 } from '@service'
-import { IntegrationRunResult, mapToObject, resolveIntegrationConfig } from '@utils'
+import { IntegrationRunResult, decryptConfig, resolveIntegrationConfig } from '@utils'
 
 import { BaseQueue } from './base.queue'
 
@@ -59,16 +59,11 @@ export class IntegrationQueue extends BaseQueue {
             : null
 
           return resolveIntegrationConfig(
-            mapToObject(formConfig),
-            mapToObject(workspaceIntegration?.config)
+            decryptConfig(formConfig),
+            decryptConfig(workspaceIntegration?.config)
           )
         }
 
-        const { config, credentialSource } = await loadConfig(integration.config)
-        const credentialOwner =
-          credentialSource === 'workspace'
-            ? `workspace:${form.teamId}:${appId}`
-            : `form:${integrationId}`
         const isFinalAttempt = job.attemptsMade + 1 >= (job.opts?.attempts || 1)
         const startTime = Date.now()
 
@@ -91,6 +86,13 @@ export class IntegrationQueue extends BaseQueue {
         let result: IntegrationRunResult | undefined
 
         try {
+          // Inside the try block, so that unreadable credentials show up in the delivery logs.
+          const { config, credentialSource } = await loadConfig(integration.config)
+          const credentialOwner =
+            credentialSource === 'workspace'
+              ? `workspace:${form.teamId}:${appId}`
+              : `form:${integrationId}`
+
           result = await app.run({
             submission,
             form,
@@ -106,11 +108,7 @@ export class IntegrationQueue extends BaseQueue {
                 return
               }
 
-              await this.integrationService.update(integrationId, {
-                $set: Object.fromEntries(
-                  Object.entries(updates).map(([key, value]) => [`config.${key}`, value])
-                )
-              })
+              await this.integrationService.updateConfig(integrationId, updates)
             },
             // Wait up to 45 seconds: the current holder may need several slow requests.
             withLatestConfig: (callback: (latest: any) => Promise<any>) =>

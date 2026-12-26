@@ -129,13 +129,18 @@ const SettingsForm: FC<IntegrationSettingsProps> = ({ app, onValuesChange }) => 
 
         // Optionally save to workspace as default connection
         if (saveToWorkspace && currentTeamId) {
-          await IntegrationService.updateWorkspaceSettings(currentTeamId, app.id, {
-            apiToken: values.apiToken,
-            locationUid: values.locationUid,
-            clientId: values.clientId,
-            clientSecret: values.clientSecret,
-            refreshToken: values.refreshToken
-          })
+          await IntegrationService.updateWorkspaceSettings(
+            currentTeamId,
+            app.id,
+            {
+              apiToken: values.apiToken,
+              locationUid: values.locationUid,
+              clientId: values.clientId,
+              clientSecret: values.clientSecret,
+              refreshToken: values.refreshToken
+            },
+            formId
+          )
           payload.useGlobalConnection = true
         }
       }
