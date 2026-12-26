@@ -58,7 +58,7 @@ jobs:
       MONGO_URI: mongodb://127.0.0.1:27017/kyndform_e2e
       REDIS_HOST: 127.0.0.1
       REDIS_PORT: '6379'
-      E2E_MONGO_URI: mongodb://127.0.0.1:27017
+      E2E_MONGO_URI: mongodb://127.0.0.1:27017/kyndform_e2e
       E2E_BASE_URL: http://127.0.0.1:9157
       E2E_WAIT_MS: '120000'
 
